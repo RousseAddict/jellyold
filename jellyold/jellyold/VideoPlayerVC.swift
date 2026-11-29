@@ -68,12 +68,26 @@ class VideoPlayerVC: UIViewController {
     }
     required init?(coder: NSCoder) { fatalError() }
 
+    // iOS 7+: no status bar over a video (the player's controls start at the very top).
+    // iOS 6 ignores this and keeps the status bar, see viewDidLoad.
     override var prefersStatusBarHidden: Bool { return !isAudio }
 
     override func viewDidLoad() {
         super.viewDidLoad()
         title = item.name
         view.backgroundColor = .black
+#if IOS6_TARGET
+        // iOS 6: the status bar stays, and this screen lies under it like Apple's own
+        // full-screen player. That player shows and places the status bar with its
+        // controls; hiding it from here, as rotating used to, left the Done bar 20 pt
+        // low, and the page underneath came back with its bar under the status bar.
+        // (Ignored from iOS 7, where every screen lies under the status bar.) Set by name:
+        // Swift refuses APIs deprecated by iOS 7. Checked first, since a missing key would
+        // throw.
+        if responds(to: Selector(("setWantsFullScreenLayout:"))) {
+            setValue(true, forKey: "wantsFullScreenLayout")
+        }
+#endif
         // The singleton audio player and this screen must never hold the audio
         // session at the same time.
         AudioPlayer.shared.pause()
@@ -101,7 +115,6 @@ class VideoPlayerVC: UIViewController {
         hostNav = navigationController
         if !isAudio && !isClosing {
             navigationController?.setNavigationBarHidden(true, animated: animated)
-            UIApplication.shared.setStatusBarHidden(true, with: .none)
         }
     }
 
@@ -124,10 +137,6 @@ class VideoPlayerVC: UIViewController {
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         guard !isAudio else { return }
-        // UIKit can lay this screen out again while it's being popped: that must not hide
-        // the status bar viewWillDisappear just brought back (iOS 6 left the page under
-        // it full-screen).
-        if !isClosing { UIApplication.shared.setStatusBarHidden(true, with: .none) }
         player?.view.frame = view.bounds
         bufferSpinner.center = CGPoint(x: view.bounds.midX, y: view.bounds.midY)
     }
@@ -136,8 +145,11 @@ class VideoPlayerVC: UIViewController {
         super.viewWillDisappear(animated)
         isClosing = true
         if !isAudio {
+            // Status bar first (iOS 6: the player may have hidden it with its controls), then
+            // the navigation bar, which is placed for the status bar there is at that moment:
+            // shown before it, the bar stayed under it.
+            UIApplication.shared.setStatusBarHidden(false, with: .none)
             navigationController?.setNavigationBarHidden(false, animated: animated)
-            UIApplication.shared.setStatusBarHidden(false, with: .fade)
         }
         // Read before the player below is stopped.
         if !didFinish {
@@ -158,18 +170,42 @@ class VideoPlayerVC: UIViewController {
         }
     }
 
-    // A late layout or appearance pass during the pop can still leave the page underneath
-    // without its bars. Fixed only when it happened, and logged so a test can see it.
+    // Safety net for the page the player leaves: its bars must be back, and where they
+    // belong. Checked on the next turn of the run loop, once UIKit has laid it out; fixed
+    // only when needed, and logged then, so a test can tell it happened.
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
-        guard !isAudio, let nav = hostNav, !(nav.topViewController is VideoPlayerVC) else { return }
+        guard !isAudio, let nav = hostNav else { return }
+        DispatchQueue.main.async { [weak nav] in
+            if let nav = nav { VideoPlayerVC.restoreBars(in: nav) }
+        }
+    }
+
+    private static func restoreBars(in nav: UINavigationController) {
+        guard !(nav.topViewController is VideoPlayerVC) else { return }
         let app = UIApplication.shared
-        guard app.isStatusBarHidden || nav.isNavigationBarHidden else { return }
-        DebugLog.shared.log("Player", "bars still hidden after closing (status=\(app.isStatusBarHidden) nav=\(nav.isNavigationBarHidden)) — restoring")
-        app.setStatusBarHidden(false, with: .none)
+        if app.isStatusBarHidden || nav.isNavigationBarHidden {
+            DebugLog.shared.log("Player", "bars still hidden after closing (status=\(app.isStatusBarHidden) nav=\(nav.isNavigationBarHidden)) — restoring")
+            app.setStatusBarHidden(false, with: .none)
+            nav.setNavigationBarHidden(false, animated: false)
+        }
+        // iOS 6: a navigation bar placed while the status bar was hidden stays at the top
+        // of the screen once the status bar is back, under it. Hiding and showing the bar
+        // makes the navigation controller place it again.
+        guard navBarUnderStatusBar(nav) else { return }
+        nav.setNavigationBarHidden(true, animated: false)
         nav.setNavigationBarHidden(false, animated: false)
-        nav.view.setNeedsLayout()
-        nav.view.layoutIfNeeded()
+        DebugLog.shared.log("Player", "navigation bar was under the status bar — placed again, \(navBarUnderStatusBar(nav) ? "STILL under it" : "now clear")")
+    }
+
+    private static func navBarUnderStatusBar(_ nav: UINavigationController) -> Bool {
+        let app = UIApplication.shared
+        let bar = nav.navigationBar
+        guard !app.isStatusBarHidden, !nav.isNavigationBarHidden, bar.window != nil else { return false }
+        // The window's coordinates and the status bar's agree on every iOS (both screen-fixed
+        // up to iOS 7, both rotated from iOS 8). A correctly placed bar only touches it.
+        let overlap = bar.convert(bar.bounds, to: nil).intersection(app.statusBarFrame)
+        return !overlap.isNull && overlap.width >= 1 && overlap.height >= 1
     }
 
     // Home button or lock mid-film. Until now the position was only saved and reported
