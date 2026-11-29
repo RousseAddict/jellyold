@@ -77,6 +77,8 @@ class ItemDetailVC: UIViewController {
     private var scrollView: UIScrollView!
     private var lastBuiltWidth: CGFloat = 0
     private var hasAppeared = false
+    // The app came back from the background while another page covered this one.
+    private var needsInfoRefresh = false
 
     private var mediaStreams: [MediaStream] = []
     private var selectedAudioIndex: Int?
@@ -167,6 +169,8 @@ class ItemDetailVC: UIViewController {
         // Back from playing it: the server now has a new resume point, or marked it watched.
         NotificationCenter.default.addObserver(self, selector: #selector(playbackReported(_:)),
                                                name: PlaybackReporter.didStopNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(appWillEnterForeground),
+                                               name: UIApplication.willEnterForegroundNotification, object: nil)
         loadInfo()
     }
 
@@ -199,6 +203,17 @@ class ItemDetailVC: UIViewController {
         DispatchQueue.main.async { [weak self] in self?.loadInfo() }
     }
 
+    // Back in the app: another client may have moved the resume point or marked the item
+    // watched meanwhile, and Resume would start from the old one. A page under another
+    // (the player, an episode) refetches when it shows again.
+    @objc private func appWillEnterForeground() {
+        if isViewLoaded && view.window != nil {
+            loadInfo()
+        } else {
+            needsInfoRefresh = true
+        }
+    }
+
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         // A download started from here may still be running after navigating away and
@@ -209,6 +224,10 @@ class ItemDetailVC: UIViewController {
         // Back from the player: the local resume point moved before the server hears of it.
         if hasAppeared { forceRebuild() }
         hasAppeared = true
+        if needsInfoRefresh {
+            needsInfoRefresh = false
+            loadInfo()
+        }
     }
 
     override func viewWillDisappear(_ animated: Bool) {

@@ -59,10 +59,14 @@ final class DebugLog {
     }
 
     func log(_ category: String, _ message: String) {
-        let stamp = dateFormatter.string(from: Date())
-        let line = "[\(stamp)] [\(category)] \(message)\n"
+        // The time is taken here but formatted on the log's own queue: a DateFormatter
+        // shared between threads isn't safe before iOS 7, and the proxy's connection
+        // threads, the curl queues and the main thread all log at once.
+        let now = Date()
         queue.async { [weak self] in
-            self?.append(line)
+            guard let self = self else { return }
+            let stamp = self.dateFormatter.string(from: now)
+            self.append("[\(stamp)] [\(category)] \(message)\n")
         }
     }
 
@@ -74,7 +78,11 @@ final class DebugLog {
             fh.write(data)
             fh.closeFile()
         } else {
-            try? data.write(to: url)
+            // Not Data.write(to:): up to iOS 9 the Swift overlay writes a non-atomic Data
+            // through enumerateByteRangesUsingBlock:, an iOS 7 method, so on iOS 6 the
+            // first line of a new log (fresh install, file deleted) would crash the app.
+            // The symbol checks can't see that: it's a message send, not a linked symbol.
+            _ = (data as NSData).write(toFile: url.path, atomically: true)
         }
         trimIfNeeded()
     }

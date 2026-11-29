@@ -43,6 +43,10 @@ class VideoPlayerVC: UIViewController {
     private var reporter: PlaybackReporter?
     // Played to the end: the teardown that follows must not save or report a position.
     private var didFinish = false
+    // Set once the screen starts going away: from then on nothing hides the bars again.
+    private var isClosing = false
+    // Kept from viewWillAppear: after the pop, navigationController may already be nil.
+    private weak var hostNav: UINavigationController?
 
     private var player: MPMoviePlayerController?
 
@@ -87,11 +91,15 @@ class VideoPlayerVC: UIViewController {
                 audioIndex: selectedAudioIndex,
                 subtitleIndex: subtitle?.index)
         }
+        // Removed with the others in viewWillDisappear.
+        NotificationCenter.default.addObserver(self, selector: #selector(appDidEnterBackground),
+            name: UIApplication.didEnterBackgroundNotification, object: nil)
     }
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        if !isAudio {
+        hostNav = navigationController
+        if !isAudio && !isClosing {
             navigationController?.setNavigationBarHidden(true, animated: animated)
             UIApplication.shared.setStatusBarHidden(true, with: .none)
         }
@@ -116,13 +124,17 @@ class VideoPlayerVC: UIViewController {
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         guard !isAudio else { return }
-        UIApplication.shared.setStatusBarHidden(true, with: .none)
+        // UIKit can lay this screen out again while it's being popped: that must not hide
+        // the status bar viewWillDisappear just brought back (iOS 6 left the page under
+        // it full-screen).
+        if !isClosing { UIApplication.shared.setStatusBarHidden(true, with: .none) }
         player?.view.frame = view.bounds
         bufferSpinner.center = CGPoint(x: view.bounds.midX, y: view.bounds.midY)
     }
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        isClosing = true
         if !isAudio {
             navigationController?.setNavigationBarHidden(false, animated: animated)
             UIApplication.shared.setStatusBarHidden(false, with: .fade)
@@ -144,6 +156,44 @@ class VideoPlayerVC: UIViewController {
         if !AudioPlayer.shared.isPlaying {
             try? AVAudioSession.sharedInstance().setActive(false)
         }
+    }
+
+    // A late layout or appearance pass during the pop can still leave the page underneath
+    // without its bars. Fixed only when it happened, and logged so a test can see it.
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        guard !isAudio, let nav = hostNav, !(nav.topViewController is VideoPlayerVC) else { return }
+        let app = UIApplication.shared
+        guard app.isStatusBarHidden || nav.isNavigationBarHidden else { return }
+        DebugLog.shared.log("Player", "bars still hidden after closing (status=\(app.isStatusBarHidden) nav=\(nav.isNavigationBarHidden)) — restoring")
+        app.setStatusBarHidden(false, with: .none)
+        nav.setNavigationBarHidden(false, animated: false)
+        nav.view.setNeedsLayout()
+        nav.view.layoutIfNeeded()
+    }
+
+    // Home button or lock mid-film. Until now the position was only saved and reported
+    // when the screen closed, so if iOS killed the suspended app (often, on a 4S) this
+    // device lost its resume point and the server kept one up to 10 s old. Playback itself
+    // is left to iOS, which pauses the video.
+    @objc private func appDidEnterBackground() {
+        guard !didFinish, !isClosing else { return }
+        savePosition()
+        // On disk now, not at the next periodic sync, which a killed app never reaches.
+        UserDefaults.standard.synchronize()
+        guard let reporter = reporter else { return }
+        // Held until the report is answered (5 s timeout at most). The task id is kept by
+        // the closures, not by self, so it ends even if this screen is gone by then.
+        var task = UIBackgroundTaskIdentifier.invalid
+        let end = {
+            guard task != .invalid else { return }
+            UIApplication.shared.endBackgroundTask(task)
+            task = .invalid
+        }
+        task = UIApplication.shared.beginBackgroundTask(expirationHandler: end)
+        // Paused: iOS pauses the video on the way out. Were it to keep playing, the next
+        // 2 s sample reports that right away.
+        reporter.flush(at: reportablePosition(), paused: true, done: end)
     }
 
     // MARK: - Common setup

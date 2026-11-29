@@ -184,6 +184,20 @@ final class PlaybackReporter: NSObject {
         }
     }
 
+    // The app is going to the background, where iOS may kill it before any stop report:
+    // the position goes out now, whatever the throttle says, since the last progress
+    // ping is all the server keeps then. `done` runs once it's answered (main thread),
+    // or straight away when there's nothing to send.
+    func flush(at seconds: Double, paused: Bool, done: @escaping () -> Void) {
+        guard isStarted, !isStopped, let ticks = PlaybackReporter.ticks(seconds) else {
+            done()
+            return
+        }
+        lastSentAt = CFAbsoluteTimeGetCurrent()
+        lastPaused = paused
+        send("Sessions/Playing/Progress", body(ticks: ticks, paused: paused), label: "background", done: done)
+    }
+
     // Stopped part-way. The caller passes a real position: a missing PositionTicks
     // reads as "played to completion" on Jellyfin's side.
     func stop(at seconds: Double) {

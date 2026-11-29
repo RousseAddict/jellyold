@@ -114,6 +114,11 @@ final class HomeVC: UITableViewController {
 
         NotificationCenter.default.addObserver(self, selector: #selector(playbackReported),
                                                name: PlaybackReporter.didStopNotification, object: nil)
+        // Back in the app after a while: the TV or the web may have played something
+        // meanwhile. (willEnterForeground, not didBecomeActive: that one also fires after
+        // a pulled-down Notification Center or an alert.)
+        NotificationCenter.default.addObserver(self, selector: #selector(playbackReported),
+                                               name: UIApplication.willEnterForegroundNotification, object: nil)
         reload()
     }
 
@@ -212,6 +217,7 @@ final class HomeVC: UITableViewController {
         }
     }
 
+    // A stop report answered, or the app back from the background.
     @objc private func playbackReported() {
         guard isViewLoaded, view.window != nil else { return }   // viewWillAppear will
         refreshProgressRows()
