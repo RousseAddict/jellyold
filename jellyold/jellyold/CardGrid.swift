@@ -89,3 +89,60 @@ struct CardGrid {
         cv.contentOffset = CGPoint(x: 0, y: min(max(minY, y), maxY))
     }
 }
+
+// MARK: - LoadMoreFooter
+//
+// The footer of a grid that loads its cards a page at a time (a library page, Search's
+// "See all"), there only while more cards exist. Register LoadMoreFooterView for
+// UICollectionView.elementKindSectionFooter and give it a height only while more remain.
+
+final class LoadMoreFooterView: UICollectionReusableView {
+    let button = LoadMoreFooter(frame: .zero)
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        button.frame = bounds
+        button.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        addSubview(button)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) not used") }
+}
+
+// "Loading more…" with a spinner just left of the text, or, after a failed page, a tap-to-
+// retry. A button in both states so the retry needs no second view; disabled while loading,
+// so a tap then does nothing. oldpipe's search footer.
+final class LoadMoreFooter: UIButton {
+    let spinner: UIActivityIndicatorView = {
+        let s = UIActivityIndicatorView(style: .white)
+        s.hidesWhenStopped = true
+        s.isUserInteractionEnabled = false   // a touch on it must still reach the button
+        return s
+    }()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        titleLabel?.font = UIFont.systemFont(ofSize: 14)
+        setTitleColor(UIColor(white: 0.5, alpha: 1), for: .disabled)
+        setTitleColor(.white, for: .normal)
+        setTitle("Loading more\u{2026}", for: .disabled)
+        setTitle("Couldn't load more \u{2022} Tap to retry", for: .normal)
+        addSubview(spinner)
+        showFailed(false)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    func showFailed(_ failed: Bool) {
+        isEnabled = failed
+        if failed { spinner.stopAnimating() } else { spinner.startAnimating() }
+        setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard let t = titleLabel else { return }
+        spinner.center = CGPoint(x: floor(t.frame.minX - 16), y: floor(bounds.midY))
+    }
+}

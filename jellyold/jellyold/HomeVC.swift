@@ -56,6 +56,8 @@ final class HomeVC: UITableViewController {
                                                 body: "This account can't see any libraries yet. A Jellyfin admin can share them with it.")
     private lazy var failedView = EmptyStateView.loadFailed { [weak self] in self?.reload() }
 
+    private weak var menu: DropdownMenu?
+
 #if IOS6_TARGET
     private var activeActionSheet: UIActionSheet?
 #endif
@@ -97,17 +99,18 @@ final class HomeVC: UITableViewController {
         refresh.addTarget(self, action: #selector(reload), for: .valueChanged)
         refreshControl = refresh
 
-        // Phosphor download-simple and sign-out, white so iOS 6 draws them as-is.
-        let downloads = UIBarButtonItem(
-            image: UIImage(named: "downloads"), style: .plain, target: self, action: #selector(downloadsTapped)
+        // Phosphor list and magnifying-glass, white so iOS 6 draws them as-is. Downloads and
+        // Log out live in the menu: Search is what this page's corner is for.
+        let menuButton = UIBarButtonItem(
+            image: UIImage(named: "menu"), style: .plain, target: self, action: #selector(menuTapped)
         )
-        downloads.accessibilityLabel = "Downloads"
-        navigationItem.leftBarButtonItem = downloads
-        let logout = UIBarButtonItem(
-            image: UIImage(named: "logout"), style: .plain, target: self, action: #selector(logoutTapped)
+        menuButton.accessibilityLabel = "Menu"
+        navigationItem.leftBarButtonItem = menuButton
+        let search = UIBarButtonItem(
+            image: UIImage(named: "search"), style: .plain, target: self, action: #selector(searchTapped)
         )
-        logout.accessibilityLabel = "Log out"
-        navigationItem.rightBarButtonItem = logout
+        search.accessibilityLabel = "Search"
+        navigationItem.rightBarButtonItem = search
 
         NotificationCenter.default.addObserver(self, selector: #selector(playbackReported),
                                                name: PlaybackReporter.didStopNotification, object: nil)
@@ -263,41 +266,21 @@ final class HomeVC: UITableViewController {
             return shelf.items.map { item in
                 let isEpisode = item.type == "Episode"
                 return ShelfCard(title: isEpisode ? (item.seriesName ?? item.name) : item.name,
-                                 subtitle: isEpisode ? HomeVC.episodeLine(item)
-                                                     : (HomeVC.timeLeft(item) ?? HomeVC.yearText(item)),
+                                 subtitle: isEpisode ? ShelfCard.episodeLine(item)
+                                                     : (HomeVC.timeLeft(item) ?? ShelfCard.yearText(item)),
                                  imageURL: item.landscapeImageURL(maxWidth: px),
                                  progress: item.progressFraction)
             }
         case .nextUp:
             return shelf.items.map { item in
-                ShelfCard(title: item.seriesName ?? item.name, subtitle: HomeVC.episodeLine(item),
+                ShelfCard(title: item.seriesName ?? item.name, subtitle: ShelfCard.episodeLine(item),
                           imageURL: item.landscapeImageURL(maxWidth: px), progress: nil)
             }
         case .latest:
-            return shelf.items.map { item in
-                let url = shelf.style == .landscape ? item.landscapeImageURL(maxWidth: px)
-                                                    : item.posterImageURL(maxWidth: px)
-                switch item.type {
-                case "Episode":
-                    return ShelfCard(title: item.seriesName ?? item.name, subtitle: item.episodeLabel,
-                                     imageURL: url, progress: nil)
-                case "MusicAlbum", "Audio":
-                    return ShelfCard(title: item.name, subtitle: item.artistText, imageURL: url, progress: nil)
-                default:
-                    return ShelfCard(title: item.name, subtitle: HomeVC.yearText(item), imageURL: url, progress: nil)
-                }
+            return shelf.items.map {
+                ShelfCard.forItem($0, style: shelf.style, px: px, namesEpisode: false, showsProgress: false)
             }
         }
-    }
-
-    // "S01E02 · Pilot"
-    private static func episodeLine(_ item: MediaItem) -> String {
-        guard let label = item.episodeLabel else { return item.name }
-        return "\(label) \u{00B7} \(item.name)"
-    }
-
-    private static func yearText(_ item: MediaItem) -> String? {
-        return item.year.map { String($0) }
     }
 
     // "42 min left" / "1 h 12 min left"
@@ -371,13 +354,35 @@ final class HomeVC: UITableViewController {
         }
     }
 
-    @objc private func downloadsTapped() {
+    // The menu drops down from its button, over the page; Log out still asks first.
+    @objc private func menuTapped() {
+        guard let nav = navigationController, menu == nil else { return }
+        let m = DropdownMenu(items: [
+            DropdownMenu.Item(title: "Downloads", image: UIImage(named: "downloads")) { [weak self] in
+                self?.showDownloads()
+            },
+            DropdownMenu.Item(title: "Log Out", image: UIImage(named: "logout")) { [weak self] in
+                self?.confirmLogout()
+            }
+        ])
+        menu = m
+        m.show(in: nav)
+    }
+
+    // The library list Home already has decides which kinds of result Search asks for
+    // (no music library, no music search); empty while Home is still loading, and then
+    // Search asks for every kind.
+    @objc private func searchTapped() {
+        let libraries = shelves.first(where: { $0.id == "libraries" })?.libraries ?? []
+        navigationController?.pushViewController(SearchVC(libraries: libraries), animated: true)
+    }
+
+    private func showDownloads() {
         navigationController?.pushViewController(DownloadsVC(), animated: true)
     }
 
-    // Asks first: the icon is easier to hit by accident than the old "Logout" text, and
-    // logging out forgets the server address too, not just the session.
-    @objc private func logoutTapped() {
+    // Asks first: logging out forgets the server address too, not just the session.
+    private func confirmLogout() {
         let message = "You'll need the server address and your password to sign back in."
 #if IOS6_TARGET
         let sheet = UIActionSheet(title: "Log out? " + message, delegate: self,

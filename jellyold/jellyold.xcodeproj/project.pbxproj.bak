@@ -21,7 +21,7 @@
 		BB110002 /* Library.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB110001 /* Library.swift */; };
 		BB110004 /* MediaItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB110003 /* MediaItem.swift */; };
 		BB110006 /* AsyncImageView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB110005 /* AsyncImageView.swift */; };
-		BB110008 /* PosterCell.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB110007 /* PosterCell.swift */; };
+		BB110008 /* CardGrid.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB110007 /* CardGrid.swift */; };
 		BB11000A /* LibraryListVC.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB110009 /* LibraryListVC.swift */; };
 		BB11000C /* ItemListVC.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB11000B /* ItemListVC.swift */; };
 		BB120002 /* ItemDetailVC.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB120001 /* ItemDetailVC.swift */; };
@@ -76,10 +76,15 @@
 		BB240020 /* queue@2x.png in Resources */ = {isa = PBXBuildFile; fileRef = BB24001F /* queue@2x.png */; };
 		BB240022 /* cast-bar.png in Resources */ = {isa = PBXBuildFile; fileRef = BB240021 /* cast-bar.png */; };
 		BB240024 /* cast-bar@2x.png in Resources */ = {isa = PBXBuildFile; fileRef = BB240023 /* cast-bar@2x.png */; };
+		BB270002 /* volume.png in Resources */ = {isa = PBXBuildFile; fileRef = BB270001 /* volume.png */; };
+		BB270004 /* volume@2x.png in Resources */ = {isa = PBXBuildFile; fileRef = BB270003 /* volume@2x.png */; };
 		BB250002 /* PlaybackReporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB250001 /* PlaybackReporter.swift */; };
 		BB260002 /* ItemRouter.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB260001 /* ItemRouter.swift */; };
 		BB260004 /* HomeVC.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB260003 /* HomeVC.swift */; };
 		BB260006 /* ShelfCell.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB260005 /* ShelfCell.swift */; };
+		BB280002 /* SubtitleOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB280001 /* SubtitleOverlay.swift */; };
+		BB290002 /* ActionSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB290001 /* ActionSheet.swift */; };
+		BB300002 /* ServerAddress.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB300001 /* ServerAddress.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -117,7 +122,7 @@
 		BB110001 /* Library.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Library.swift; sourceTree = "<group>"; };
 		BB110003 /* MediaItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaItem.swift; sourceTree = "<group>"; };
 		BB110005 /* AsyncImageView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AsyncImageView.swift; sourceTree = "<group>"; };
-		BB110007 /* PosterCell.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PosterCell.swift; sourceTree = "<group>"; };
+		BB110007 /* CardGrid.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CardGrid.swift; sourceTree = "<group>"; };
 		BB110009 /* LibraryListVC.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryListVC.swift; sourceTree = "<group>"; };
 		BB11000B /* ItemListVC.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ItemListVC.swift; sourceTree = "<group>"; };
 		BB120001 /* ItemDetailVC.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ItemDetailVC.swift; sourceTree = "<group>"; };
@@ -172,10 +177,15 @@
 		BB24001F /* queue@2x.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "queue@2x.png"; sourceTree = "<group>"; };
 		BB240021 /* cast-bar.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "cast-bar.png"; sourceTree = "<group>"; };
 		BB240023 /* cast-bar@2x.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "cast-bar@2x.png"; sourceTree = "<group>"; };
+		BB270001 /* volume.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = volume.png; sourceTree = "<group>"; };
+		BB270003 /* volume@2x.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "volume@2x.png"; sourceTree = "<group>"; };
 		BB250001 /* PlaybackReporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackReporter.swift; sourceTree = "<group>"; };
 		BB260001 /* ItemRouter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ItemRouter.swift; sourceTree = "<group>"; };
 		BB260003 /* HomeVC.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeVC.swift; sourceTree = "<group>"; };
 		BB260005 /* ShelfCell.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShelfCell.swift; sourceTree = "<group>"; };
+		BB280001 /* SubtitleOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubtitleOverlay.swift; sourceTree = "<group>"; };
+		BB290001 /* ActionSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActionSheet.swift; sourceTree = "<group>"; };
+		BB300001 /* ServerAddress.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerAddress.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -236,7 +246,7 @@
 				BB110001 /* Library.swift */,
 				BB110003 /* MediaItem.swift */,
 				BB110005 /* AsyncImageView.swift */,
-				BB110007 /* PosterCell.swift */,
+				BB110007 /* CardGrid.swift */,
 				BB110009 /* LibraryListVC.swift */,
 				BB11000B /* ItemListVC.swift */,
 				BB120001 /* ItemDetailVC.swift */,
@@ -251,6 +261,9 @@
 				BB260003 /* HomeVC.swift */,
 				BB260001 /* ItemRouter.swift */,
 				BB250001 /* PlaybackReporter.swift */,
+				BB280001 /* SubtitleOverlay.swift */,
+				BB290001 /* ActionSheet.swift */,
+				BB300001 /* ServerAddress.swift */,
 				BB230009 /* CastVC.swift */,
 				BB230007 /* CastController.swift */,
 				BB230005 /* CastSession.swift */,
@@ -281,6 +294,8 @@
 				BB24001F /* queue@2x.png */,
 				BB240021 /* cast-bar.png */,
 				BB240023 /* cast-bar@2x.png */,
+				BB270001 /* volume.png */,
+				BB270003 /* volume@2x.png */,
 				BB210027 /* x@2x.png */,
 				BB210025 /* x.png */,
 				BB210023 /* skip-forward@2x.png */,
@@ -436,6 +451,8 @@
 				BB240020 /* queue@2x.png in Resources */,
 				BB240022 /* cast-bar.png in Resources */,
 				BB240024 /* cast-bar@2x.png in Resources */,
+				BB270002 /* volume.png in Resources */,
+				BB270004 /* volume@2x.png in Resources */,
 				BB210028 /* x@2x.png in Resources */,
 				BB210026 /* x.png in Resources */,
 				BB210024 /* skip-forward@2x.png in Resources */,
@@ -482,7 +499,7 @@
 				BB110002 /* Library.swift in Sources */,
 				BB110004 /* MediaItem.swift in Sources */,
 				BB110006 /* AsyncImageView.swift in Sources */,
-				BB110008 /* PosterCell.swift in Sources */,
+				BB110008 /* CardGrid.swift in Sources */,
 				BB11000A /* LibraryListVC.swift in Sources */,
 				BB11000C /* ItemListVC.swift in Sources */,
 				BB120002 /* ItemDetailVC.swift in Sources */,
@@ -497,6 +514,9 @@
 				BB260004 /* HomeVC.swift in Sources */,
 				BB260002 /* ItemRouter.swift in Sources */,
 				BB250002 /* PlaybackReporter.swift in Sources */,
+				BB280002 /* SubtitleOverlay.swift in Sources */,
+				BB290002 /* ActionSheet.swift in Sources */,
+				BB300002 /* ServerAddress.swift in Sources */,
 				BB230010 /* CastVC.swift in Sources */,
 				BB230008 /* CastController.swift in Sources */,
 				BB230006 /* CastSession.swift in Sources */,

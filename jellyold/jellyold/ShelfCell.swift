@@ -27,6 +27,45 @@ struct ShelfCard {
     let progress: Double?      // 0...1, drawn along the image's bottom edge
 }
 
+// MARK: - Cards for items
+//
+// How an item reads as a card, shared by Home's rows, Search's rows and Search's "See all"
+// grid, so they can't drift apart.
+
+extension ShelfCard {
+    // A card whose picture matches the row's shape and whose second line says what the item
+    // is: the year, the artist, or which episode. An episode is titled with its show.
+    // `namesEpisode`: the episode's line also gives its title ("S01E02 · Pilot") — Search
+    // matched that title, so it has to show; Recently added keeps just "S01E02".
+    // `showsProgress`: the bar for something started and not finished.
+    static func forItem(_ item: MediaItem, style: ShelfStyle, px: Int,
+                        namesEpisode: Bool, showsProgress: Bool) -> ShelfCard {
+        let url = style == .landscape ? item.landscapeImageURL(maxWidth: px)
+                                      : item.posterImageURL(maxWidth: px)
+        let progress = showsProgress ? item.progressFraction : nil
+        switch item.type {
+        case "Episode":
+            return ShelfCard(title: item.seriesName ?? item.name,
+                             subtitle: namesEpisode ? episodeLine(item) : item.episodeLabel,
+                             imageURL: url, progress: progress)
+        case "MusicAlbum", "Audio":
+            return ShelfCard(title: item.name, subtitle: item.artistText, imageURL: url, progress: nil)
+        default:
+            return ShelfCard(title: item.name, subtitle: yearText(item), imageURL: url, progress: progress)
+        }
+    }
+
+    // "S01E02 · Pilot", or just the title for an episode without numbers (a special).
+    static func episodeLine(_ item: MediaItem) -> String {
+        guard let label = item.episodeLabel else { return item.name }
+        return "\(label) \u{00B7} \(item.name)"
+    }
+
+    static func yearText(_ item: MediaItem) -> String? {
+        return item.year.map { String($0) }
+    }
+}
+
 // MARK: - ShelfCell (one row)
 
 final class ShelfCell: UITableViewCell, UICollectionViewDataSource, UICollectionViewDelegateFlowLayout {
@@ -49,6 +88,9 @@ final class ShelfCell: UITableViewCell, UICollectionViewDataSource, UICollection
     // Every horizontal scroll, so the page can put the row back where it was when this
     // cell is reused for it later.
     var onScroll: ((CGPoint) -> Void)?
+    // A finger starting to swipe the row (not a scroll the cell makes itself). Search puts
+    // the keyboard away then: iOS 6 has no keyboardDismissMode.
+    var onDragBegan: (() -> Void)?
 
     private let titleLabel = UILabel()
     private let seeAllButton = UIButton(type: .custom)
@@ -167,6 +209,10 @@ final class ShelfCell: UITableViewCell, UICollectionViewDataSource, UICollection
         // A reload while reused for another row scrolls before its own offset is applied.
         guard pendingOffset == nil else { return }
         onScroll?(scrollView.contentOffset)
+    }
+
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        onDragBegan?()
     }
 }
 

@@ -133,6 +133,59 @@ class JellyfinAPI {
         }
     }
 
+    // MARK: - Search
+
+    // One page of the items of `types` (IncludeItemTypes) whose title matches `term`, in
+    // every library. The server ignores case and accents, and lists titles that start with
+    // the term before titles that only contain it. `total` is how many match in all, for
+    // "See all" and paging. One type group per call: in a single all-types search the
+    // episodes crowd out everything else. On CurlFetcher's search queue, so typing never
+    // holds up browsing; completion on the main thread.
+    static func search(_ term: String, types: String, startIndex: Int, limit: Int,
+                       completion: @escaping (_ items: [MediaItem]?, _ total: Int, _ error: String?) -> Void) {
+        guard let serverURL = JellyfinServer.serverURL,
+              let userId = JellyfinServer.userId else { completion(nil, 0, notSignedIn); return }
+        // IsMissing=false: no placeholder episodes the server knows of but has no file for.
+        let url = "\(serverURL)/Users/\(userId)/Items?SearchTerm=\(queryEscaped(term))"
+            + "&IncludeItemTypes=\(types)&Recursive=true&IsMissing=false"
+            + "&StartIndex=\(startIndex)&Limit=\(limit)&EnableTotalRecordCount=true&\(cardParams)"
+        CurlFetcher.fetchSearchData(url: url, headers: ["Authorization": JellyfinServer.authHeader()]) { data in
+            guard let data = data else {
+                completion(nil, 0, "The server didn't answer. Check the connection and try again.")
+                return
+            }
+            guard let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+                  let rows = json["Items"] as? [[String: Any]] else {
+                completion(nil, 0, unreadable); return
+            }
+            let items = rows.compactMap { MediaItem(json: $0) }
+            // NSNumber path: a bare numeric `as? Int` silently fails on the 5.1.5 runtime.
+            let total = (json["TotalRecordCount"] as? NSNumber)?.intValue ?? items.count
+            completion(items, max(total, startIndex + items.count), nil)
+        }
+    }
+
+    private static let hexDigits = Array("0123456789ABCDEF")
+
+    // `s` as a URL query value: every byte of its UTF-8 but A–Z a–z 0–9 - . _ ~ as %XX, so
+    // spaces, accents and & = + # can't break the URL. Not addingPercentEncoding: that is
+    // NSString's stringByAddingPercentEncodingWithAllowedCharacters:, iOS 7+, and the
+    // first search would crash on iOS 6.
+    static func queryEscaped(_ s: String) -> String {
+        var out = ""
+        for b in Array(s.utf8) {
+            switch b {
+            case 0x30...0x39, 0x41...0x5A, 0x61...0x7A, 0x2D, 0x2E, 0x5F, 0x7E:
+                out.append(Character(UnicodeScalar(b)))
+            default:
+                out.append("%")
+                out.append(hexDigits[Int(b >> 4)])
+                out.append(hexDigits[Int(b & 0x0F)])
+            }
+        }
+        return out
+    }
+
     // MARK: - Media Info (streams + file metadata)
 
     // Single round trip to /Users/{userId}/Items/{itemId}, which carries everything the

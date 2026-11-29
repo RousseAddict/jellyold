@@ -5,13 +5,16 @@ import UIKit
 // optional button — the same screen as oldpipe's, in jellyold's purple. Added full-size to its
 // page's table or collection view, so on iOS 7+ the scroll view's own top inset keeps it clear
 // of the nav bar; it centres its content in the space above the mini player bar. Starts hidden.
+// `compact`: a smaller block near the top instead, which stays clear of the keyboard on a 3.5"
+// iPhone (Search, whose field usually has the keyboard up) — oldpipe's.
 //   .download — Downloads with nothing downloaded
 //   .playlist — an empty playlist, or an empty audio queue
 //   .folder   — a library, folder or show with nothing in it
 //   .offline  — the page's request failed (see loadFailed, which adds Try again)
+//   .search   — Search before anything is typed, or with no results
 
 final class EmptyStateView: UIView {
-    enum Mark { case download, playlist, folder, offline }
+    enum Mark { case download, playlist, folder, offline, search }
 
     static let accent = UIColor(red: 0.53, green: 0.26, blue: 0.73, alpha: 1)
 
@@ -19,12 +22,14 @@ final class EmptyStateView: UIView {
     private let titleLabel = UILabel()
     private let bodyLabel = UILabel()
     private var button: UIButton?
+    private let compact: Bool
     var onButton: (() -> Void)?
 
     private static let buttonSize = CGSize(width: 200, height: 44)
 
-    init(mark kind: Mark, title: String, body: String, buttonTitle: String? = nil) {
+    init(mark kind: Mark, title: String, body: String, compact: Bool = false, buttonTitle: String? = nil) {
         mark = EmptyStateMarkView(kind)
+        self.compact = compact
         super.init(frame: .zero)
         backgroundColor = .clear
         autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -33,13 +38,13 @@ final class EmptyStateView: UIView {
 
         titleLabel.backgroundColor = .clear
         titleLabel.textColor = UIColor(white: 0.95, alpha: 1)
-        titleLabel.font = UIFont.boldSystemFont(ofSize: 20)
+        titleLabel.font = UIFont.boldSystemFont(ofSize: compact ? 18 : 20)
         titleLabel.textAlignment = .center
         addSubview(titleLabel)
 
         bodyLabel.backgroundColor = .clear
         bodyLabel.textColor = UIColor(white: 0.55, alpha: 1)
-        bodyLabel.font = UIFont.systemFont(ofSize: 15)
+        bodyLabel.font = UIFont.systemFont(ofSize: compact ? 14 : 15)
         bodyLabel.textAlignment = .center
         bodyLabel.numberOfLines = 0
         addSubview(bodyLabel)
@@ -63,8 +68,8 @@ final class EmptyStateView: UIView {
 
     // The screen every page that fetches from the server shows when the fetch fails, so there is
     // always a way to retry short of relaunching the app. The page sets the text per failure.
-    static func loadFailed(onRetry: @escaping () -> Void) -> EmptyStateView {
-        let v = EmptyStateView(mark: .offline, title: "", body: "", buttonTitle: "Try again")
+    static func loadFailed(compact: Bool = false, onRetry: @escaping () -> Void) -> EmptyStateView {
+        let v = EmptyStateView(mark: .offline, title: "", body: "", compact: compact, buttonTitle: "Try again")
         v.onButton = onRetry
         return v
     }
@@ -79,17 +84,22 @@ final class EmptyStateView: UIView {
         super.layoutSubviews()
         let w = bounds.width
         let textW = min(w - 64, 280)
-        let markS: CGFloat = 88
-        let markGap: CGFloat = 20
+        let markS: CGFloat = compact ? 56 : 88
+        let markGap: CGFloat = compact ? 14 : 20
         let titleH = ceil(titleLabel.font.lineHeight)
         let bodyH = ceil(bodyLabel.sizeThatFits(CGSize(width: textW, height: .greatestFiniteMagnitude)).height)
         let btn = EmptyStateView.buttonSize
         var total = markS + markGap + titleH + 6 + bodyH
         if button != nil { total += 28 + btn.height }
 
-        // Centred above the mini player bar, then lifted a little: dead centre reads low.
-        let avail = bounds.height - MiniPlayerBar.barHeight
-        var y = max(16, floor((avail - total) / 2) - 16)
+        var y: CGFloat
+        if compact {
+            y = 20
+        } else {
+            // Centred above the mini player bar, then lifted a little: dead centre reads low.
+            let avail = bounds.height - MiniPlayerBar.barHeight
+            y = max(16, floor((avail - total) / 2) - 16)
+        }
         mark.frame = CGRect(x: floor((w - markS) / 2), y: y, width: markS, height: markS)
         y += markS + markGap
         titleLabel.frame = CGRect(x: floor((w - textW) / 2), y: y, width: textW, height: titleH)
@@ -171,6 +181,9 @@ private final class EmptyStateMarkView: UIView {
             arc(128, 220, 116, -52, -71, cw: false)
             arc(128, 220, 68, -67, -126, cw: false)
             UIBezierPath(ovalIn: CGRect(x: o + 112 * k, y: o + 188 * k, width: 32 * k, height: 32 * k)).fill()
+        case .search:          // magnifying-glass, oldpipe's trace
+            arc(112, 112, 80, 0, 360)
+            line([(168.57, 168.57), (224, 224)])
         }
         path.stroke()
     }

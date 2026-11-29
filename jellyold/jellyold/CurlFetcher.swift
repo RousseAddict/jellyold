@@ -66,6 +66,9 @@ class CurlFetcher {
     // Playback reports (PlaybackReporter) get a queue of their own too: an unreachable
     // server would otherwise park a report in front of every page load on curlQueue.
     private static let reportQueue = DispatchQueue(label: "com.jellyold.curl.report")
+    // Search too (SearchVC): results while typing shouldn't wait behind a Home refresh,
+    // and a burst of searches shouldn't sit in front of browsing.
+    private static let searchQueue = DispatchQueue(label: "com.jellyold.curl.search")
     // Thread-safe once-init: Swift static let uses dispatch_once. The first
     // background thread to touch this runs curl_global_init exactly once.
     // Never run from the main thread (crashes — OpenSSL threading init).
@@ -92,9 +95,22 @@ class CurlFetcher {
                           headers: [String: String] = [:],
                           timeout: Int = 30,
                           completion: @escaping (Data?) -> Void) {
+        fetch(on: curlQueue, url: url, headers: headers, timeout: timeout, completion: completion)
+    }
+
+    // fetchData on searchQueue, with a shorter timeout: a search nobody waits 30 s for.
+    static func fetchSearchData(url: String,
+                                headers: [String: String],
+                                timeout: Int = 15,
+                                completion: @escaping (Data?) -> Void) {
+        fetch(on: searchQueue, url: url, headers: headers, timeout: timeout, completion: completion)
+    }
+
+    private static func fetch(on queue: DispatchQueue, url: String, headers: [String: String],
+                              timeout: Int, completion: @escaping (Data?) -> Void) {
         let fetcher = CurlFetcher()
         retain(fetcher)
-        CurlFetcher.curlQueue.async {
+        queue.async {
             let data = fetcher.syncFetchData(url: url, headers: headers, timeout: timeout)
             DispatchQueue.main.async {
                 release(fetcher)

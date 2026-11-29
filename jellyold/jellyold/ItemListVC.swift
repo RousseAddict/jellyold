@@ -35,6 +35,18 @@ class ItemListVC: UIViewController, UICollectionViewDataSource, UICollectionView
     private var hasYears = false
 
     private var currentSortIndex: Int = 0
+
+    // Paging (see Fetch).
+    private static let pageSize = 100
+    private var total = 0                 // how many the server says there are
+    private var nextIndex = 0             // the server's StartIndex for the next page
+    private var exhausted = false         // a page came back empty: there's no more
+    private var loadingMore = false
+    private var moreFailed = false
+    private var seen = Set<String>()      // ids listed so far
+    private var loadGen = 0               // bumped by every first page (load, re-sort, retry)
+    private weak var footer: LoadMoreFooterView?
+    private var hasMore: Bool { !exhausted && nextIndex < total }
     private var sortKey: String { "sortIndex_\(library.collectionType.isEmpty ? "default" : library.collectionType)" }
 
 #if IOS6_TARGET
@@ -123,6 +135,9 @@ class ItemListVC: UIViewController, UICollectionViewDataSource, UICollectionView
         collectionView.delegate = self
         collectionView.register(ShelfCardCell.self, forCellWithReuseIdentifier: "Card")
         collectionView.register(EpisodeCell.self, forCellWithReuseIdentifier: "EpisodeCell")
+        collectionView.register(LoadMoreFooterView.self,
+                                forSupplementaryViewOfKind: UICollectionView.elementKindSectionFooter,
+                                withReuseIdentifier: "More")
         // Room for MiniPlayerBar, which floats over the nav controller's view.
         collectionView.contentInset = UIEdgeInsets(top: 0, left: 0,
                                                   bottom: MiniPlayerBar.barHeight, right: 0)
@@ -194,22 +209,35 @@ class ItemListVC: UIViewController, UICollectionViewDataSource, UICollectionView
     }
 
     // MARK: - Fetch
+    //
+    // A page at a time: the first 100 cards, then the next 100 whenever the end of the grid
+    // comes within a screen, so a big library shows its first screen sooner and has no
+    // ceiling (it used to stop at 300). A failed first page gets the full-page retry screen;
+    // a failed later page turns the footer into a tap-to-retry. A re-sort starts over from
+    // the top, and pages still on their way for the old order are dropped (loadGen).
 
     private func fetchItems() {
-        guard let serverURL = JellyfinServer.serverURL,
-              let userId = JellyfinServer.userId else { return }
-
+        guard pageURL(start: 0) != nil else { return }
+        loadGen += 1
+        total = 0
+        nextIndex = 0
+        exhausted = false
+        loadingMore = false
+        moreFailed = false
         spinner.startAnimating()
         emptyView.isHidden = true
         failedView.isHidden = true
+        requestPage(start: 0, gen: loadGen)
+    }
 
-        // Playlist content uses a different API endpoint
+    private func pageURL(start: Int) -> String? {
+        guard let serverURL = JellyfinServer.serverURL,
+              let userId = JellyfinServer.userId else { return nil }
+        let page = "&StartIndex=\(start)&Limit=\(ItemListVC.pageSize)"
+
+        // Playlist content uses a different API endpoint, in the playlist's own order
         if library.collectionType == "playlistContent" {
-            let url = "\(serverURL)/Playlists/\(library.id)/Items?UserId=\(userId)&Fields=Overview,ProductionYear,IndexNumber,Artists,Album&Limit=300"
-            HTTPClient.get(url: url, headers: ["Authorization": JellyfinServer.authHeader()]) { [weak self] data, error in
-                self?.handleItemsResponse(data: data, error: error)
-            }
-            return
+            return "\(serverURL)/Playlists/\(library.id)/Items?UserId=\(userId)&Fields=Overview,ProductionYear,IndexNumber,Artists,Album\(page)"
         }
 
         var typeFilter = ""
@@ -243,44 +271,123 @@ class ItemListVC: UIViewController, UICollectionViewDataSource, UICollectionView
             typeFilter = "&IncludeItemTypes=Movie,Series"; recursive = "true"
         }
 
+        // Pages are cut from one sorted list, so items that tie (same year, same date) get the
+        // name as a second key: the server then can't order them differently from one page to
+        // the next, which would repeat some and skip others.
         let sort = sortOptions[currentSortIndex]
         var sortParams = ""
         if isSortable {
-            sortParams = "&SortBy=\(sort.sortBy)&SortOrder=\(sort.sortOrder)"
+            sortParams = sort.sortBy == "SortName"
+                ? "&SortBy=SortName&SortOrder=\(sort.sortOrder)"
+                : "&SortBy=\(sort.sortBy),SortName&SortOrder=\(sort.sortOrder),Ascending"
         } else if library.collectionType == "musicAlbum" {
             sortParams = "&SortBy=IndexNumber&SortOrder=Ascending"
         } else if library.collectionType == "musicArtist" {
-            sortParams = "&SortBy=ProductionYear&SortOrder=Descending"
+            sortParams = "&SortBy=ProductionYear,SortName&SortOrder=Descending,Ascending"
         }
 
-        let url = "\(serverURL)/Users/\(userId)/Items?ParentId=\(library.id)&Recursive=\(recursive)\(typeFilter)\(sortParams)&Fields=Overview,ProductionYear,IndexNumber,Artists,Album,PrimaryImageAspectRatio&Limit=300"
+        return "\(serverURL)/Users/\(userId)/Items?ParentId=\(library.id)&Recursive=\(recursive)\(typeFilter)\(sortParams)&Fields=Overview,ProductionYear,IndexNumber,Artists,Album,PrimaryImageAspectRatio\(page)"
+    }
+
+    private func requestPage(start: Int, gen: Int) {
+        guard let url = pageURL(start: start) else { return }
         HTTPClient.get(url: url, headers: ["Authorization": JellyfinServer.authHeader()]) { [weak self] data, error in
-            self?.handleItemsResponse(data: data, error: error)
+            guard let self = self, gen == self.loadGen else { return }
+            self.handlePage(data: data, error: error, start: start)
         }
     }
 
-    private func handleItemsResponse(data: Data?, error: Error?) {
-        spinner.stopAnimating()
-        if let error = error { showFailed(error.localizedDescription); return }
-        guard let data = data,
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let its = json["Items"] as? [[String: Any]] else {
-            showFailed("The server's reply couldn't be read."); return
+    private func handlePage(data: Data?, error: Error?, start: Int) {
+        let first = start == 0
+        if first { spinner.stopAnimating() } else { loadingMore = false }
+        var rows: [[String: Any]]?
+        var reportedTotal: Int?
+        if error == nil, let data = data,
+           let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+            rows = json["Items"] as? [[String: Any]]
+            // NSNumber path: a bare numeric `as? Int` silently fails on the 5.1.5 runtime.
+            reportedTotal = (json["TotalRecordCount"] as? NSNumber)?.intValue
         }
-        items = its.compactMap { MediaItem(json: $0) }
-        hasYears = items.contains { $0.year != nil }
-        let style = ItemListVC.cardStyle(for: library.collectionType, items: items)
-        if style != grid.style { grid = CardGrid(style: style) }
-        emptyView.isHidden = !items.isEmpty
+        guard let page = rows else {
+            let message = error?.localizedDescription ?? "The server's reply couldn't be read."
+            if first {
+                showFailed(message)
+            } else {
+                DebugLog.shared.log("Library", "\(library.name): page at \(start) failed: \(message)")
+                moreFailed = true
+                footer?.button.showFailed(true)
+            }
+            return
+        }
+        if first {
+            items = []
+            seen = []
+        }
+        nextIndex = start + page.count
+        // Without a count, a full page means there may be more: the next one says.
+        total = reportedTotal ?? (page.count < ItemListVC.pageSize ? nextIndex : nextIndex + 1)
+        if page.isEmpty { exhausted = true }
+        // A later page can repeat an item when the library changed in between.
+        for row in page {
+            guard let item = MediaItem(json: row), !seen.contains(item.id) else { continue }
+            seen.insert(item.id)
+            items.append(item)
+        }
+        if first {
+            hasYears = items.contains { $0.year != nil }
+            // Decided on the first page only: the cards don't change shape mid-scroll.
+            let style = ItemListVC.cardStyle(for: library.collectionType, items: items)
+            if style != grid.style { grid = CardGrid(style: style) }
+            emptyView.isHidden = !items.isEmpty
+        } else if !hasYears {
+            hasYears = items.contains { $0.year != nil }
+        }
         collectionView.reloadData()
+        if first {
+            collectionView.setContentOffset(CGPoint(x: 0, y: -collectionView.contentInset.top), animated: false)
+        }
+        // Measured with the new cards in: a short page or a tall iPad screen asks for the next.
+        collectionView.layoutIfNeeded()
+        loadMoreIfNearEnd()
     }
 
     // A failed re-sort clears the old page rather than leaving it under the error.
     private func showFailed(_ message: String) {
         items = []
+        total = 0
         collectionView.reloadData()
         failedView.setText(title: "Couldn't load \(library.name)", body: message)
         failedView.isHidden = false
+    }
+
+    // MARK: - Paging
+
+    // The next page is asked for once the end of the grid is within a screen: on an A5 it
+    // takes a moment to arrive and parse, and it should be there before the last card is.
+    private func loadMoreIfNearEnd() {
+        guard hasMore, !loadingMore, !moreFailed, !items.isEmpty else { return }
+        let visibleBottom = collectionView.contentOffset.y + collectionView.bounds.height
+            - collectionView.contentInset.bottom
+        guard visibleBottom >= collectionView.contentSize.height - collectionView.bounds.height else { return }
+        loadMore()
+    }
+
+    private func loadMore() {
+        guard hasMore, !loadingMore else { return }
+        loadingMore = true
+        moreFailed = false
+        footer?.button.showFailed(false)
+        requestPage(start: nextIndex, gen: loadGen)
+    }
+
+    @objc private func retryMoreTapped() {
+        guard moreFailed else { return }
+        loadMore()
+    }
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        guard scrollView === collectionView else { return }
+        loadMoreIfNearEnd()
     }
 
     // MARK: - DataSource
@@ -320,7 +427,24 @@ class ItemListVC: UIViewController, UICollectionViewDataSource, UICollectionView
         if let url = imageURL { cell.thumbView.load(url: url) }
     }
 
+    // "Loading more…" or the retry, only while more pages remain.
+    func collectionView(_ collectionView: UICollectionView, viewForSupplementaryElementOfKind kind: String,
+                        at indexPath: IndexPath) -> UICollectionReusableView {
+        let v = collectionView.dequeueReusableSupplementaryView(ofKind: kind, withReuseIdentifier: "More",
+                                                                for: indexPath) as! LoadMoreFooterView
+        v.button.removeTarget(nil, action: nil, for: .allEvents)
+        v.button.addTarget(self, action: #selector(retryMoreTapped), for: .touchUpInside)
+        v.button.showFailed(moreFailed)
+        footer = v
+        return v
+    }
+
     // MARK: - Layout
+
+    func collectionView(_ collectionView: UICollectionView, layout collectionViewLayout: UICollectionViewLayout,
+                        referenceSizeForFooterInSection section: Int) -> CGSize {
+        return hasMore && !items.isEmpty ? CGSize(width: collectionView.bounds.width, height: 56) : .zero
+    }
 
     func collectionView(_ collectionView: UICollectionView, layout collectionViewLayout: UICollectionViewLayout, sizeForItemAt indexPath: IndexPath) -> CGSize {
         if useListDisplay {
