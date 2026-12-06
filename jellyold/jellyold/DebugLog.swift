@@ -16,7 +16,7 @@ final class DebugLog {
         return f
     }()
 
-    private var fileURL: URL {
+    private let fileURL: URL = {
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         // NSString-bridged appendingPathComponent, not the native Swift URL
         // overlay method — the latter's symbol isn't exported by the 5.1.5
@@ -25,7 +25,13 @@ final class DebugLog {
         // binary at dyld load, before any code runs.
         let path = (docs.path as NSString).appendingPathComponent("debug.log")
         return URL(fileURLWithPath: path)
-    }
+    }()
+
+    // The file stays open between lines, and its size is counted here: opening it, seeking
+    // to its end and reading its attributes back for every line was most of what a line
+    // cost. Only touched on `queue`.
+    private var handle: FileHandle?
+    private var size: UInt64 = 0
 
     private init() {}
 
@@ -72,31 +78,49 @@ final class DebugLog {
 
     private func append(_ line: String) {
         guard let data = line.data(using: .utf8) else { return }
-        let url = fileURL
-        if let fh = FileManager.default.fileExists(atPath: url.path) ? try? FileHandle(forWritingTo: url) : nil {
-            fh.seekToEndOfFile()
-            fh.write(data)
-            fh.closeFile()
-        } else {
+        // Removed from outside (copied off the device and deleted): start a new one.
+        if handle != nil && !FileManager.default.fileExists(atPath: fileURL.path) { closeFile() }
+        if handle == nil { openFile() }
+        guard let fh = handle else { return }
+        fh.write(data)
+        size += UInt64(data.count)
+        if size > UInt64(maxBytes) { trim() }
+    }
+
+    private func openFile() {
+        let path = fileURL.path
+        if !FileManager.default.fileExists(atPath: path) {
             // Not Data.write(to:): up to iOS 9 the Swift overlay writes a non-atomic Data
             // through enumerateByteRangesUsingBlock:, an iOS 7 method, so on iOS 6 the
             // first line of a new log (fresh install, file deleted) would crash the app.
             // The symbol checks can't see that: it's a message send, not a linked symbol.
-            _ = (data as NSData).write(toFile: url.path, atomically: true)
+            _ = FileManager.default.createFile(atPath: path, contents: nil, attributes: nil)
         }
-        trimIfNeeded()
+        handle = FileHandle(forWritingAtPath: path)
+        size = handle?.seekToEndOfFile() ?? 0
+    }
+
+    private func closeFile() {
+        handle?.closeFile()
+        handle = nil
+        size = 0
     }
 
     // Keeps the file bounded on long-running devices — drops the oldest half
-    // once it crosses maxBytes rather than growing forever.
-    private func trimIfNeeded() {
-        let url = fileURL
-        guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
-              let size = attrs[.size] as? Int, size > maxBytes,
-              let content = try? String(contentsOf: url, encoding: .utf8) else { return }
-        let lines = content.split(separator: "\n", omittingEmptySubsequences: true)
-        let trimmed = lines.suffix(lines.count / 2).joined(separator: "\n") + "\n"
-        try? trimmed.write(to: url, atomically: true, encoding: .utf8)
+    // once it crosses maxBytes rather than growing forever. Cut at the first line break
+    // past the middle, in bytes: splitting half a megabyte into Swift Strings line by line
+    // is slow on an A5.
+    private func trim() {
+        closeFile()
+        let path = fileURL.path
+        if let data = NSData(contentsOfFile: path), let newline = "\n".data(using: .utf8) {
+            let half = data.length / 2
+            let cut = data.range(of: newline, options: [], in: NSRange(location: half, length: data.length - half))
+            let start = cut.location == NSNotFound ? half : cut.location + 1
+            let kept = data.subdata(with: NSRange(location: start, length: data.length - start))
+            _ = (kept as NSData).write(toFile: path, atomically: true)
+        }
+        openFile()
     }
 
     // MARK: - Retrieval for the "copy to clipboard" UI
@@ -115,6 +139,7 @@ final class DebugLog {
     func clear() {
         queue.async { [weak self] in
             guard let self = self else { return }
+            self.closeFile()
             try? FileManager.default.removeItem(at: self.fileURL)
         }
     }

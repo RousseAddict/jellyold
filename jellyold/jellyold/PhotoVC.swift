@@ -2,9 +2,9 @@ import UIKit
 
 // Full-screen viewer for Photo items in a "Home videos and photos" library.
 //
-// Only one image is held in memory at a time (swipe left/right to move through
+// Only one image is on screen at a time (swipe left/right to move through
 // the set) — a paging scroll view holding several full-resolution photos runs
-// the A5/A6 devices out of memory.
+// the A5/A6 devices out of memory. The next one waits in the picture cache.
 final class PhotoVC: UIViewController, UIScrollViewDelegate {
 
     private let items: [MediaItem]
@@ -15,6 +15,7 @@ final class PhotoVC: UIViewController, UIScrollViewDelegate {
     private var spinner: UIActivityIndicatorView!
     private var lastBuiltSize: CGSize = .zero
     private var chromeHidden = false
+    private var lastStep = 1   // the way the last swipe went: +1 next, -1 back
 
 #if IOS6_TARGET
     private var pendingCastDevices: [CastDevice] = []
@@ -101,7 +102,7 @@ final class PhotoVC: UIViewController, UIScrollViewDelegate {
     // MARK: - Loading
 
     private func loadCurrent() {
-        guard index < items.count, let serverURL = JellyfinServer.serverURL else { return }
+        guard index < items.count, let url = imageURL(items[index]) else { return }
         let item = items[index]
         title = items.count > 1 ? "\(item.name)  (\(index + 1)/\(items.count))" : item.name
 
@@ -109,18 +110,34 @@ final class PhotoVC: UIViewController, UIScrollViewDelegate {
         imageView.image = nil
         spinner.startAnimating()
 
-        // Capped to roughly the largest screen these devices have (640x1136) — the
-        // originals are multi-megapixel and would be decoded at full size.
-        let url = "\(serverURL)/Items/\(item.id)/Images/Primary?maxWidth=640&quality=90"
         imageView.load(url: url) { [weak self] in
-            self?.spinner.stopAnimating()
+            guard let self = self else { return }
+            self.spinner.stopAnimating()
+            self.prefetchNext()
         }
+    }
+
+    // Capped to roughly the largest screen these devices have (640x1136) — the
+    // originals are multi-megapixel and would be decoded at full size.
+    private func imageURL(_ item: MediaItem) -> String? {
+        guard let serverURL = JellyfinServer.serverURL else { return nil }
+        return "\(serverURL)/Items/\(item.id)/Images/Primary?maxWidth=640&quality=90"
+    }
+
+    // The photo a swipe the same way would show, fetched while this one is looked at so it
+    // appears at once. It waits in the picture cache, so memory still holds one photo plus
+    // what the cache keeps anyway. Only once this one has loaded: it goes first.
+    private func prefetchNext() {
+        let next = index + lastStep
+        guard next >= 0, next < items.count, let url = imageURL(items[next]) else { return }
+        AsyncImageView.prefetch(url: url)
     }
 
     private func show(offset: Int) {
         let target = index + offset
         guard target >= 0, target < items.count else { return }
         index = target
+        lastStep = offset
         loadCurrent()
     }
 

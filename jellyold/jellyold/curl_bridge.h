@@ -48,6 +48,16 @@ int         curl_bridge_connect_only(CurlHandle h, const char *host, long port);
 long        curl_bridge_send(CurlHandle h, const void *buf, long len);
 /* Returns bytes read, 0 on timeout (no data), -1 on error or peer close. */
 long        curl_bridge_recv(CurlHandle h, void *buf, long len, long timeout_ms);
+/* The same, but it also returns 0 as soon as wake_fd turns readable, after emptying it,
+   so whoever waits on the socket can be woken to send something. wake_fd < 0: the socket
+   alone. */
+long        curl_bridge_recv_or_wake(CurlHandle h, void *buf, long len, long timeout_ms, int wake_fd);
+/* A non-blocking pipe for that: wait on *read_fd, curl_bridge_wake(*write_fd) to wake.
+   Returns 0, or -1 with both set to -1. */
+int         curl_bridge_wake_pipe(int *read_fd, int *write_fd);
+/* One byte; a pipe already full holds a wake-up anyway. Ignores fd < 0. */
+void        curl_bridge_wake(int fd);
+void        curl_bridge_fd_close(int fd);
 
 int         curl_bridge_perform(CurlHandle h);
 long        curl_bridge_response_code(CurlHandle h);

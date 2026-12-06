@@ -265,17 +265,22 @@ final class SubtitleOverlayView: UIView {
     // bar behind the buttons). Public view properties only; finding nothing leaves the
     // subtitle where it always sits.
 
+    // Runs 10 times a second while a line shows. How long one look takes goes in the log
+    // with each change, to tell whether that's worth making rarer: rarer means the line
+    // moves out of the way of the controls later.
     func keepClear(of playerView: UIView) {
+        let began = CACurrentMediaTime()
         var found: (top: CGFloat, box: UIView)?
         findControls(in: playerView, root: playerView, found: &found)
         let top = found.map { $0.top.rounded() }
         // A bar sliding in reports a new top every tick; small steps aren't worth a move.
         if let a = top, let b = controlsTop, abs(a - b) < 4 { return }
         if top == nil && controlsTop == nil { return }
+        let took = String(format: "%.2f ms", (CACurrentMediaTime() - began) * 1000)
         if let f = found {
-            DebugLog.shared.log("Subtitles", "controls showing, top \(Int(f.top)) of \(Int(bounds.height)) (\(NSStringFromClass(type(of: f.box))))")
+            DebugLog.shared.log("Subtitles", "controls showing, top \(Int(f.top)) of \(Int(bounds.height)) (\(NSStringFromClass(type(of: f.box)))), looked in \(took)")
         } else {
-            DebugLog.shared.log("Subtitles", "controls hidden")
+            DebugLog.shared.log("Subtitles", "controls hidden, looked in \(took)")
         }
         controlsTop = top
     }

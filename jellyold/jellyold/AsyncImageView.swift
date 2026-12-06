@@ -45,6 +45,8 @@ class AsyncImageView: UIImageView {
     // redraw of a row used to ask once more. Only a 404: a timeout or a dropped connection
     // is tried again the next time.
     private static var missing = Set<String>()
+    // URLs fetched ahead with prefetch(url:): wanted though no view waits for them yet.
+    private static var prefetched = Set<String>()
 
     private var loadingURL: String?
     private var completion: (() -> Void)?
@@ -80,6 +82,18 @@ class AsyncImageView: UIImageView {
         AsyncImageView.withdraw(url, for: self)
     }
 
+    // Fetches a picture into the cache before any view asks for it (the next photo, so a
+    // swipe shows it at once). A view loading it meanwhile joins the download. Nothing to
+    // do when it is cached, already on its way, or known missing.
+    static func prefetch(url: String) {
+        guard cache.object(forKey: url as NSString) == nil, waiting[url] == nil,
+              !missing.contains(url), URL(string: url) != nil else { return }
+        prefetched.insert(url)
+        waiting[url] = []
+        queued.append(url)
+        startQueued()
+    }
+
     // MARK: Queue
 
     private static func enqueue(_ url: String, for view: AsyncImageView) {
@@ -95,7 +109,7 @@ class AsyncImageView: UIImageView {
     private static func withdraw(_ url: String, for view: AsyncImageView) {
         guard var views = waiting[url] else { return }
         views.removeAll { $0.view == nil || $0.view === view }
-        if !views.isEmpty {
+        if !views.isEmpty || prefetched.contains(url) {
             waiting[url] = views
         } else if let i = queued.firstIndex(of: url) {
             queued.remove(at: i)
@@ -110,9 +124,10 @@ class AsyncImageView: UIImageView {
         while running.count < maxRunning, !queued.isEmpty {
             let url = queued.removeFirst()
             // Its views may have gone away without cancelling (a page rebuilt or closed).
-            guard waiting[url]?.contains(where: { $0.view != nil }) == true,
+            guard prefetched.contains(url) || waiting[url]?.contains(where: { $0.view != nil }) == true,
                   let nsurl = URL(string: url) else {
                 waiting[url] = nil
+                prefetched.remove(url)
                 continue
             }
             running.insert(url)
@@ -127,6 +142,7 @@ class AsyncImageView: UIImageView {
 
     private static func finish(_ url: String, _ image: UIImage?, notFound: Bool) {
         running.remove(url)
+        prefetched.remove(url)
         if notFound { missing.insert(url) }
         if let image = image {
             // Cost is the decoded footprint, not the compressed byte count: a photo

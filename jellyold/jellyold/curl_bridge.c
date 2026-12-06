@@ -3,6 +3,8 @@
 #include <pthread.h>
 #include <poll.h>
 #include <string.h>
+#include <fcntl.h>
+#include <unistd.h>
 
 /* Shared DNS/connection/TLS-session cache across every easy handle, so
    concurrent proxy connections to the same Jellyfin host reuse lookups and
@@ -185,13 +187,25 @@ long curl_bridge_send(CurlHandle h, const void *buf, long len) {
 }
 
 long curl_bridge_recv(CurlHandle h, void *buf, long len, long timeout_ms) {
+    return curl_bridge_recv_or_wake(h, buf, len, timeout_ms, -1);
+}
+
+long curl_bridge_recv_or_wake(CurlHandle h, void *buf, long len, long timeout_ms, int wake_fd) {
     CURL *e = (CURL *)h;
     int fd = curl_bridge_active_fd(e);
     if (fd < 0) return -1;
     /* Wait first so we don't spin — curl_easy_recv would just return CURLE_AGAIN. */
-    int w = curl_bridge_poll(fd, POLLIN, timeout_ms);
+    struct pollfd pfd[2];
+    pfd[0].fd = fd;      pfd[0].events = POLLIN; pfd[0].revents = 0;
+    pfd[1].fd = wake_fd; pfd[1].events = POLLIN; pfd[1].revents = 0;
+    int w = poll(pfd, wake_fd >= 0 ? 2 : 1, (int)timeout_ms);
     if (w < 0) return -1;
     if (w == 0) return 0;   /* timeout, no data */
+    if (wake_fd >= 0 && pfd[1].revents != 0) {
+        char drain[64];
+        while (read(wake_fd, drain, sizeof drain) > 0) {}
+    }
+    if (pfd[0].revents == 0) return 0;   /* only woken */
     size_t got = 0;
     CURLcode rc = curl_easy_recv(e, buf, (size_t)len, &got);
     if (rc == CURLE_OK) {
@@ -199,6 +213,30 @@ long curl_bridge_recv(CurlHandle h, void *buf, long len, long timeout_ms) {
     }
     if (rc == CURLE_AGAIN) return 0;   /* readable flag was stale — treat as timeout */
     return -1;
+}
+
+int curl_bridge_wake_pipe(int *read_fd, int *write_fd) {
+    int fds[2];
+    *read_fd = -1;
+    *write_fd = -1;
+    if (pipe(fds) != 0) return -1;
+    for (int i = 0; i < 2; i++) {
+        fcntl(fds[i], F_SETFL, fcntl(fds[i], F_GETFL) | O_NONBLOCK);
+        fcntl(fds[i], F_SETFD, FD_CLOEXEC);
+    }
+    *read_fd = fds[0];
+    *write_fd = fds[1];
+    return 0;
+}
+
+void curl_bridge_wake(int fd) {
+    if (fd < 0) return;
+    char b = 1;
+    (void)write(fd, &b, 1);
+}
+
+void curl_bridge_fd_close(int fd) {
+    if (fd >= 0) close(fd);
 }
 
 int curl_bridge_perform(CurlHandle h) {

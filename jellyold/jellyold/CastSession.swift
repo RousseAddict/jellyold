@@ -14,9 +14,9 @@ import Foundation
 //
 // THREADING: everything TLS runs on ONE background thread (`ioLoop`). OpenSSL SSL_read /
 // SSL_write on the same SSL object are not thread-safe, so the socket is never touched from
-// two threads. Public methods enqueue a closure that the ioLoop runs between recv polls, so
-// all session state is only ever read and written on that one thread. Events go back on the
-// main thread.
+// two threads. Public methods enqueue a closure that the ioLoop runs between recv polls
+// (waking the poll), so all session state is only ever read and written on that one thread.
+// Events go back on the main thread.
 //
 // NOTE: the Chromecast fetches the media URL itself, so it must be the real Jellyfin server
 // URL — LocalStreamProxy (127.0.0.1) is unreachable from the device and must not be used here.
@@ -87,6 +87,13 @@ final class CastSession: NSObject {
     private var commands = [() -> Void]()
     private var started = false
 
+    // Wakes the ioLoop's wait on the socket when a command is queued, so a tap goes out at
+    // once instead of when the wait runs out: up to half a second while the TV is quiet.
+    // Open for the session's whole life, so a command queued after the loop ended still
+    // writes to this pipe and nothing else. -1 if it couldn't be made: commands then wait.
+    private var wakeRead: Int32 = -1
+    private var wakeWrite: Int32 = -1
+
     // Set before the ioLoop starts; read-only afterwards.
     private var joining = false
     private var itemId = ""
@@ -154,6 +161,12 @@ final class CastSession: NSObject {
     init(device: CastDevice) {
         self.device = device
         super.init()
+        curl_bridge_wake_pipe(&wakeRead, &wakeWrite)
+    }
+
+    deinit {
+        curl_bridge_fd_close(wakeRead)
+        curl_bridge_fd_close(wakeWrite)
     }
 
     // MARK: - Public API (any thread — work is queued for the ioLoop)
@@ -271,6 +284,7 @@ final class CastSession: NSObject {
         lock.lock()
         commands.append(block)
         lock.unlock()
+        curl_bridge_wake(wakeWrite)
     }
 
     // MARK: - I/O loop (single thread; owns the socket and all protocol state)
@@ -306,7 +320,8 @@ final class CastSession: NSObject {
             heartbeatIfDue()
             statusPollIfDue()
 
-            let n = curl_bridge_recv(h, &recvBuf, recvBuf.count, 500)   // 500ms poll window
+            // 500 ms at most, for the heartbeat and the deadlines; a queued command ends it.
+            let n = curl_bridge_recv_or_wake(h, &recvBuf, recvBuf.count, 500, wakeRead)
             if n < 0 {
                 DebugLog.shared.log("CAST", "socket closed by \(device.name)")
                 exitLost = true

@@ -10,7 +10,7 @@ class DownloadsVC: UIViewController, UITableViewDataSource, UITableViewDelegate 
     private var incomplete: Set<String> = []
     private var didSetupUI = false
     private var pollTimer: Timer?      // refreshes rows while a download is in flight
-    private var wasDownloading = false // so we reload once more when the last download ends
+    private var downloading: Set<String> = []   // ids in flight at the last reload
 
     private let bgColor = UIColor(red: 0.10, green: 0.10, blue: 0.14, alpha: 1.0)
 
@@ -52,18 +52,34 @@ class DownloadsVC: UIViewController, UITableViewDataSource, UITableViewDelegate 
         pollTimer = nil
     }
 
-    // Poll on .common so it fires during scroll tracking. Reloads only while a download is
-    // in flight (and not editing), so a manager-owned download's % updates live.
+    // Poll on .common so it fires during scroll tracking, and not while editing. A download
+    // starting or ending reloads the list (its row turns complete, incomplete or goes);
+    // in between, only the status lines of the rows downloading change.
     private func startPollTimer() {
         pollTimer?.invalidate()
         let t = Timer(timeInterval: 0.5, target: DownloadsPollProxy { [weak self] in
             guard let self = self, !self.tableView.isEditing else { return }
-            let active = self.items.contains { DownloadManager.isDownloading($0.id) }
-            if active || self.wasDownloading { self.reload() }
-            self.wasDownloading = active
+            if self.activeIds() != self.downloading {
+                self.reload()
+            } else if !self.downloading.isEmpty {
+                self.refreshProgress()
+            }
         }, selector: #selector(DownloadsPollProxy.fire), userInfo: nil, repeats: true)
         RunLoop.main.add(t, forMode: .common)
         pollTimer = t
+    }
+
+    private func activeIds() -> Set<String> {
+        return Set(items.filter { DownloadManager.isDownloading($0.id) }.map { $0.id })
+    }
+
+    private func refreshProgress() {
+        for path in tableView.indexPathsForVisibleRows ?? [] where path.row < items.count {
+            let item = items[path.row]
+            guard downloading.contains(item.id), let cell = tableView.cellForRow(at: path) else { continue }
+            sizeText[item.id] = DownloadManager.fileSizeText(for: item.id)
+            showStatus(of: item, in: cell)
+        }
     }
 
     private func setupUI() {
@@ -88,6 +104,7 @@ class DownloadsVC: UIViewController, UITableViewDataSource, UITableViewDelegate 
             sizeText[item.id] = DownloadManager.fileSizeText(for: item.id)
             if !DownloadManager.isComplete(item.id) { incomplete.insert(item.id) }
         }
+        downloading = activeIds()
         updateEmpty()
         tableView.reloadData()
     }
@@ -126,6 +143,16 @@ class DownloadsVC: UIViewController, UITableViewDataSource, UITableViewDelegate 
         cell.detailTextLabel?.font = UIFont.systemFont(ofSize: 12)
 
         cell.textLabel?.text = item.name
+        showStatus(of: item, in: cell)
+
+        let selView = UIView()
+        selView.backgroundColor = UIColor(white: 0.15, alpha: 1)
+        cell.selectedBackgroundView = selView
+        return cell
+    }
+
+    // The line under the title: kind, then progress, Incomplete, or the file's size.
+    private func showStatus(of item: MediaItem, in cell: UITableViewCell) {
         let isDownloading = DownloadManager.isDownloading(item.id)
         let isPartial = incomplete.contains(item.id)
         let sz = sizeText[item.id] ?? ""
@@ -146,11 +173,6 @@ class DownloadsVC: UIViewController, UITableViewDataSource, UITableViewDelegate 
             : UIColor(white: 0.55, alpha: 1)
         cell.detailTextLabel?.text = [item.episodeLabel ?? item.type, status]
             .filter { !$0.isEmpty }.joined(separator: " \u{2022} ")
-
-        let selView = UIView()
-        selView.backgroundColor = UIColor(white: 0.15, alpha: 1)
-        cell.selectedBackgroundView = selView
-        return cell
     }
 
     func tableView(_ tableView: UITableView, heightForRowAt indexPath: IndexPath) -> CGFloat {

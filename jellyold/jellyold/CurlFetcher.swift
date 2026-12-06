@@ -21,11 +21,16 @@ private let curlFileWriteCallback: @convention(c) (UnsafeRawPointer?, Int, Int, 
     return bytes
 }
 
-// Reports download progress (0...1) back to the main thread.
+// Reports download progress (0...1) back to the main thread, once per whole percent: curl
+// calls this for every chunk it receives, hundreds of times a second on a fast network,
+// and each call used to queue a trip to the main thread. A percent is all anything shows.
 private let curlProgressCallback: @convention(c) (UnsafeMutableRawPointer?, Int64, Int64, Int64, Int64) -> Int32 = { clientp, dltotal, dlnow, _, _ in
     guard let clientp = clientp, dltotal > 0 else { return 0 }
     let box = Unmanaged<CurlDownloadBox>.fromOpaque(clientp).takeUnretainedValue()
-    let progress = Float(dlnow) / Float(dltotal)
+    let percent = Int(Float(dlnow) / Float(dltotal) * 100)
+    guard percent != box.lastPercent else { return 0 }
+    box.lastPercent = percent
+    let progress = Float(percent) / 100
     DispatchQueue.main.async { box.progressHandler?(progress) }
     return 0
 }
@@ -34,6 +39,7 @@ private class CurlDownloadBox {
     var fileHandle: FileHandle?
     var bytesReceived: Int64 = 0
     var progressHandler: ((Float) -> Void)?
+    var lastPercent = -1   // the download thread's own
 }
 
 // A request's outcome for callers that tell failures apart (signing in): the body

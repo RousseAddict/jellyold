@@ -222,7 +222,11 @@ class ItemDetailVC: UIViewController {
             startDownloadPoll()
         }
         // Back from the player: the local resume point moved before the server hears of it.
-        if hasAppeared { forceRebuild() }
+        // Rebuilt only when something it shows has changed: remaking the whole page on every
+        // return held up the slide back by a full page's layout.
+        if hasAppeared {
+            if shownState() != builtState { forceRebuild() } else { updateDownloadButton() }
+        }
         hasAppeared = true
         if needsInfoRefresh {
             needsInfoRefresh = false
@@ -251,6 +255,21 @@ class ItemDetailVC: UIViewController {
         view.layoutIfNeeded()
     }
 
+    // What the page shows that can change while another page covers it: the resume point
+    // (the player moves it), a download finishing (Downloaded, and no Quality row), and the
+    // playback quality. Everything else changes through this page, which rebuilds then.
+    private struct ShownState: Equatable {
+        let resumeAt: Double
+        let downloaded: Bool
+        let quality: VideoQuality
+    }
+    private var builtState: ShownState?
+
+    private func shownState() -> ShownState {
+        return ShownState(resumeAt: resumePosition, downloaded: DownloadManager.isDownloaded(item.id),
+                          quality: VideoQuality.playback)
+    }
+
     // MARK: - Layout
     //
     // Narrow screens (a portrait iPhone) get a compact header — a small picture with the
@@ -268,6 +287,7 @@ class ItemDetailVC: UIViewController {
     }
 
     private func buildContent(width w: CGFloat) {
+        builtState = shownState()
         let shown = fileInfo?.item ?? item
         let pad = UIDevice.current.userInterfaceIdiom == .pad
         let wide = w >= 480

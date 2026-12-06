@@ -79,8 +79,7 @@ class DownloadManager {
         dict["complete"] = complete
         if let index = subtitleIndex { dict["subtitleIndex"] = index }
         list.insert(dict, at: 0)
-        UserDefaults.standard.set(list, forKey: defaultsKey)
-        UserDefaults.standard.synchronize()
+        save(list)
     }
 
     private static func setSubtitleIndex(_ index: Int?, for itemId: String) {
@@ -91,8 +90,7 @@ class DownloadManager {
         } else {
             list[i].removeValue(forKey: "subtitleIndex")
         }
-        UserDefaults.standard.set(list, forKey: defaultsKey)
-        UserDefaults.standard.synchronize()
+        save(list)
     }
 
     // Best effort: if it fails the video still downloads, only without its subtitle.
@@ -114,8 +112,7 @@ class DownloadManager {
         try? FileManager.default.removeItem(atPath: subtitlePath(for: itemId))
         var list = rawList()
         list.removeAll { ($0["id"] as? String) == itemId }
-        UserDefaults.standard.set(list, forKey: defaultsKey)
-        UserDefaults.standard.synchronize()
+        save(list)
     }
 
     // MARK: - Download lifecycle (manager-owned, so a transfer survives navigation)
@@ -170,7 +167,24 @@ class DownloadManager {
         return formatBytes(bytes)
     }
 
+    // The registry, read once and kept until it is next written. Every question above reads
+    // it, and the Downloads screen asks several per row; converting the whole list back from
+    // UserDefaults each time was most of what that screen did twice a second during a
+    // download. Main thread only, like everything that calls in here.
+    private static var cachedList: [[String: Any]]?
+
     private static func rawList() -> [[String: Any]] {
-        return (UserDefaults.standard.array(forKey: defaultsKey) as? [[String: Any]]) ?? []
+        if let list = cachedList { return list }
+        let list = (UserDefaults.standard.array(forKey: defaultsKey) as? [[String: Any]]) ?? []
+        cachedList = list
+        return list
+    }
+
+    // The next read takes it back from UserDefaults as stored (property-list types: the
+    // NSNumbers the readers above cast to), not as the Swift values written here.
+    private static func save(_ list: [[String: Any]]) {
+        UserDefaults.standard.set(list, forKey: defaultsKey)
+        UserDefaults.standard.synchronize()
+        cachedList = nil
     }
 }
