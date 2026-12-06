@@ -64,12 +64,16 @@ class JellyfinAPI {
     private static let notSignedIn = "This device isn't signed in to a server."
     private static let unreadable = "The server's reply couldn't be read."
 
-    // What a card needs, and only the image types it picks from (ItemImages): without
-    // EnableImageTypes every list carries every image tag and parent link, a lot of
-    // extra JSON for an A5 to parse. Overview is for the detail page a card opens.
+    // Only the image types a card, a row or a detail page picks from (ItemImages): without
+    // EnableImageTypes every list carries every image tag, its blur hash and parent link,
+    // a lot of extra JSON for an A5 to parse (a library page: 147 KB down to 108 KB). Every
+    // items list asks with it. Lists that leave it out still read right, as ItemImages
+    // then counts every type as there.
+    static let imageParams = "EnableImageTypes=Primary,Backdrop,Thumb&ImageTypeLimit=1"
+
+    // What a card needs. Overview is for the detail page a card opens.
     // UserData (resume point, watched) comes by default on these user-scoped calls.
-    private static let cardParams = "Fields=Overview,PrimaryImageAspectRatio,SeriesPrimaryImage"
-        + "&EnableImageTypes=Primary,Backdrop,Thumb&ImageTypeLimit=1"
+    private static let cardParams = "Fields=Overview,PrimaryImageAspectRatio,SeriesPrimaryImage&" + imageParams
 
     static func getLibraries(completion: @escaping ([Library]?, String?) -> Void) {
         guard let serverURL = JellyfinServer.serverURL,
@@ -83,7 +87,7 @@ class JellyfinAPI {
               let userId = JellyfinServer.userId else { completion(nil, notSignedIn); return }
         let url = "\(serverURL)/Users/\(userId)/Items/Resume?Limit=\(limit)&MediaTypes=Video"
             + "&EnableTotalRecordCount=false&\(cardParams)"
-        fetchItems(url: url, completion: completion)
+        fetchItems(url: url, lane: .home, completion: completion)
     }
 
     // The next unwatched episode of each show in progress. EnableResumable=false leaves
@@ -93,7 +97,7 @@ class JellyfinAPI {
               let userId = JellyfinServer.userId else { completion(nil, notSignedIn); return }
         let url = "\(serverURL)/Shows/NextUp?UserId=\(userId)&Limit=\(limit)&EnableResumable=false"
             + "&EnableTotalRecordCount=false&\(cardParams)"
-        fetchItems(url: url, completion: completion)
+        fetchItems(url: url, lane: .home, completion: completion)
     }
 
     // Newest additions to one library. GroupItems folds a batch of new episodes into
@@ -104,18 +108,23 @@ class JellyfinAPI {
               let userId = JellyfinServer.userId else { completion(nil, notSignedIn); return }
         let url = "\(serverURL)/Users/\(userId)/Items/Latest?ParentId=\(library.id)&Limit=\(limit)"
             + "&GroupItems=true&\(cardParams)"
-        fetchItems(url: url, completion: completion)
+        fetchItems(url: url, lane: .home, completion: completion)
     }
 
-    private static func fetchItems(url: String, completion: @escaping ([MediaItem]?, String?) -> Void) {
-        fetchList(url: url, row: { MediaItem(json: $0) }, completion: completion)
+    // Home's rows (Resume, Next up, Latest) wait in their own lane: a page or a detail
+    // page opened while Home is still filling in doesn't wait for every row first.
+    private static func fetchItems(url: String, lane: CurlFetcher.Lane,
+                                   completion: @escaping ([MediaItem]?, String?) -> Void) {
+        fetchList(url: url, lane: lane, row: { MediaItem(json: $0) }, completion: completion)
     }
 
     // Most list endpoints wrap their rows as {"Items": [...]}, but Items/Latest returns
     // a bare array — accept either shape. `row` builds each one, off the main thread.
-    private static func fetchList<T>(url: String, row: @escaping ([String: Any]) -> T?,
+    private static func fetchList<T>(url: String, lane: CurlFetcher.Lane = .browse,
+                                     row: @escaping ([String: Any]) -> T?,
                                      completion: @escaping ([T]?, String?) -> Void) {
-        HTTPClient.get(url: url, headers: ["Authorization": JellyfinServer.authHeader()], parse: { data -> [T]? in
+        HTTPClient.get(url: url, headers: ["Authorization": JellyfinServer.authHeader()], lane: lane,
+                       parse: { data -> [T]? in
             guard let obj = try? JSONSerialization.jsonObject(with: data) else { return nil }
             if let rows = obj as? [[String: Any]] { return rows.compactMap(row) }
             if let rows = (obj as? [String: Any])?["Items"] as? [[String: Any]] { return rows.compactMap(row) }
@@ -154,8 +163,8 @@ class JellyfinAPI {
         let url = "\(serverURL)/Users/\(userId)/Items?SearchTerm=\(queryEscaped(term))"
             + "&IncludeItemTypes=\(types)&Recursive=true&IsMissing=false"
             + "&StartIndex=\(startIndex)&Limit=\(limit)&EnableTotalRecordCount=true&\(cardParams)"
-        CurlFetcher.fetchSearchParsed(url: url, headers: ["Authorization": JellyfinServer.authHeader()],
-                                      parse: parseItemsPage) { page, replied in
+        CurlFetcher.fetchParsed(url: url, headers: ["Authorization": JellyfinServer.authHeader()],
+                                lane: .search, parse: parseItemsPage) { page, replied in
             guard replied else {
                 completion(nil, 0, "The server didn't answer. Check the connection and try again.")
                 return

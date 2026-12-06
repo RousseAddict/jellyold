@@ -5,7 +5,9 @@ class HTTPClient {
     // `parse` turns the reply's body into what the caller wants, off the main thread (JSON
     // is slow to read on an A5). Completion on the main thread: an error when no reply
     // came, otherwise what `parse` returned — nil when it couldn't read the body.
+    // `lane`: the queue it waits in (CurlFetcher.Lane).
     static func get<T>(url: String, headers: [String: String] = [:],
+                       lane: CurlFetcher.Lane = .browse,
                        parse: @escaping (Data) -> T?,
                        completion: @escaping (T?, Error?) -> Void) {
         guard URL(string: url) != nil else {
@@ -15,7 +17,7 @@ class HTTPClient {
         // Route GET through libcurl + embedded OpenSSL for the same reason as
         // post(): iOS 6 Secure Transport can't negotiate GCM-only TLS, so HTTPS
         // hosts fail under NSURLConnection. Works over both HTTP and HTTPS.
-        CurlFetcher.fetchParsed(url: url, headers: headers, parse: parse) { value, replied in
+        CurlFetcher.fetchParsed(url: url, headers: headers, lane: lane, parse: parse) { value, replied in
             if replied {
                 completion(value, nil)
             } else {

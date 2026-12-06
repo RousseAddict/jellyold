@@ -9,8 +9,8 @@ import UIKit
 // A UITableViewController because iOS 6 only supports UIRefreshControl there.
 //
 // Loading: the library list first, since it decides which rows exist; then every row's
-// request at once. They run one after another on CurlFetcher's serial queue, so rows fill
-// in top-down, in display order. A row with nothing in it isn't shown, and a row whose
+// request at once. They run one after another in CurlFetcher's Home lane, so rows fill
+// in top-down, in display order, and a page opened meanwhile doesn't wait behind them. A row with nothing in it isn't shown, and a row whose
 // request fails keeps what it had (nothing, on first load) — one bad library shouldn't
 // blank the page. Only a failed library list gets the full-page retry screen.
 

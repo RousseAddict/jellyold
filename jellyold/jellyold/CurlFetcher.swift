@@ -69,6 +69,29 @@ class CurlFetcher {
     // Search too (SearchVC): results while typing shouldn't wait behind a Home refresh,
     // and a burst of searches shouldn't sit in front of browsing.
     private static let searchQueue = DispatchQueue(label: "com.jellyold.curl.search")
+    // And Home's rows: a full load asks for a dozen of them, and a page or a detail page
+    // opened meanwhile used to wait for every one.
+    private static let homeQueue = DispatchQueue(label: "com.jellyold.curl.home")
+
+    // Which queue a GET waits in, so one kind of request never waits behind another.
+    // Each queue is serial, which keeps that kind's replies in the order they were asked
+    // for (Home's rows fill in top-down).
+    enum Lane {
+        case browse   // what a tap is waiting for: a page, a detail page, a track list
+        case home     // Home's rows
+        case search   // results while typing
+
+        fileprivate var queue: DispatchQueue {
+            switch self {
+            case .browse: return CurlFetcher.curlQueue
+            case .home:   return CurlFetcher.homeQueue
+            case .search: return CurlFetcher.searchQueue
+            }
+        }
+
+        // A search nobody waits 30 s for.
+        fileprivate var timeout: Int { return self == .search ? 15 : 30 }
+    }
     // Thread-safe once-init: Swift static let uses dispatch_once. The first
     // background thread to touch this runs curl_global_init exactly once.
     // Never run from the main thread (crashes — OpenSSL threading init).
@@ -118,34 +141,18 @@ class CurlFetcher {
     // fill in top-down).
     private static let parseQueue = DispatchQueue(label: "com.jellyold.parse")
 
-    // GET url and run `parse` on its body off the main thread. Completion on the main
-    // thread with what `parse` made of the body (nil when it couldn't read it) and whether
-    // a reply came at all (false: transport error or non-2xx).
+    // GET url in `lane` and run `parse` on its body off the main thread. Completion on the
+    // main thread with what `parse` made of the body (nil when it couldn't read it) and
+    // whether a reply came at all (false: transport error or non-2xx).
     static func fetchParsed<T>(url: String,
                                headers: [String: String] = [:],
-                               timeout: Int = 30,
+                               lane: Lane = .browse,
                                parse: @escaping (Data) -> T?,
                                completion: @escaping (_ value: T?, _ replied: Bool) -> Void) {
-        fetchParsed(on: curlQueue, url: url, headers: headers, timeout: timeout,
-                    parse: parse, completion: completion)
-    }
-
-    // fetchParsed on searchQueue, with a shorter timeout: a search nobody waits 30 s for.
-    static func fetchSearchParsed<T>(url: String,
-                                     headers: [String: String],
-                                     timeout: Int = 15,
-                                     parse: @escaping (Data) -> T?,
-                                     completion: @escaping (_ value: T?, _ replied: Bool) -> Void) {
-        fetchParsed(on: searchQueue, url: url, headers: headers, timeout: timeout,
-                    parse: parse, completion: completion)
-    }
-
-    private static func fetchParsed<T>(on queue: DispatchQueue, url: String, headers: [String: String],
-                                       timeout: Int, parse: @escaping (Data) -> T?,
-                                       completion: @escaping (T?, Bool) -> Void) {
         let fetcher = CurlFetcher()
         retain(fetcher)
-        queue.async {
+        let timeout = lane.timeout
+        lane.queue.async {
             let data = fetcher.syncFetchData(url: url, headers: headers, timeout: timeout)
             parseQueue.async {
                 let value = data.flatMap(parse)

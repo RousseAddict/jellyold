@@ -78,12 +78,20 @@ struct MediaItem {
     }
 
     // Portrait card. Latest can hand back a lone new episode in place of its series, and
-    // an episode's own Primary is a 16:9 still — so it gets the series poster.
+    // an episode's own Primary is a 16:9 still — so it gets the series poster. A season
+    // without a poster of its own gets its show's. nil when there's no picture at all: the
+    // card shows its title instead of asking for a 404.
     func posterImageURL(maxWidth: Int) -> String? {
         if type == "Episode", let sid = seriesId, images.seriesPrimary {
             return MediaItem.imageURL(itemId: sid, type: "Primary", maxWidth: maxWidth)
         }
-        return MediaItem.imageURL(itemId: id, type: "Primary", maxWidth: maxWidth)
+        if images.primary || !images.known {
+            return MediaItem.imageURL(itemId: id, type: "Primary", maxWidth: maxWidth)
+        }
+        if let sid = seriesId, images.seriesPrimary {
+            return MediaItem.imageURL(itemId: sid, type: "Primary", maxWidth: maxWidth)
+        }
+        return nil
     }
 
     // 16:9 card (Continue watching, Next up). An episode leads with its own still, which is
@@ -94,6 +102,10 @@ struct MediaItem {
             if images.primary { return MediaItem.imageURL(itemId: id, type: "Primary", maxWidth: maxWidth) }
             if let sid = seriesId, images.seriesThumb {
                 return MediaItem.imageURL(itemId: sid, type: "Thumb", maxWidth: maxWidth)
+            }
+            // What the server sends for an episode's series thumb, in episode lists.
+            if let pid = images.parentThumbItemId {
+                return MediaItem.imageURL(itemId: pid, type: "Thumb", maxWidth: maxWidth)
             }
             if let pid = images.parentBackdropItemId {
                 return MediaItem.imageURL(itemId: pid, type: "Backdrop", maxWidth: maxWidth)
@@ -106,6 +118,19 @@ struct MediaItem {
             }
         }
         return posterImageURL(maxWidth: maxWidth)
+    }
+
+    // A list row's 16:9 thumbnail (an album's tracks, a playlist, a season's episodes): the
+    // item's own picture, else a track's album cover, else what a 16:9 card would show.
+    // Most tracks have no picture of their own, and asking anyway was a 404 per track.
+    func rowImageURL(maxWidth: Int) -> String? {
+        if images.primary || !images.known {
+            return MediaItem.imageURL(itemId: id, type: "Primary", maxWidth: maxWidth)
+        }
+        if let album = images.albumPrimaryItemId {
+            return MediaItem.imageURL(itemId: album, type: "Primary", maxWidth: maxWidth)
+        }
+        return landscapeImageURL(maxWidth: maxWidth)
     }
 
     // Wide art for a page background: the item's own backdrop, else its parent's (an
@@ -156,10 +181,14 @@ struct MediaItem {
 //
 // Which pictures the server has for an item and its parents. Jellyfin only lists the image
 // types a request enables, so this is complete only for lists fetched with
-// JellyfinAPI's card parameters (Primary, Backdrop, Thumb); elsewhere it is just sparse.
+// JellyfinAPI.imageParams (Primary, Backdrop, Thumb); elsewhere it is just sparse.
 // Tags are read as String: a null in the JSON arrives as NSNull, which `!= nil` would count.
 
 struct ItemImages {
+    // Whether the server listed the item's pictures at all. An item with none listed (the
+    // downloads and the audio queue keep items without them) still asks for its own
+    // Primary, as there's no telling it's missing.
+    let known: Bool
     let primary: Bool
     let thumb: Bool
     let backdrop: Bool
@@ -167,10 +196,13 @@ struct ItemImages {
     let seriesThumb: Bool
     let parentThumbItemId: String?
     let parentBackdropItemId: String?
+    // A track's album, when the album has a cover.
+    let albumPrimaryItemId: String?
     // width / height of the Primary image, when the server knows it.
     let primaryAspect: Double?
 
     init(json: [String: Any]) {
+        known = json["ImageTags"] is [String: Any]
         let tags = json["ImageTags"] as? [String: Any] ?? [:]
         primary = tags["Primary"] as? String != nil
         thumb = tags["Thumb"] as? String != nil
@@ -181,6 +213,7 @@ struct ItemImages {
             ? json["ParentThumbItemId"] as? String : nil
         let parentBackdrops = json["ParentBackdropImageTags"] as? [String] ?? []
         parentBackdropItemId = parentBackdrops.isEmpty ? nil : json["ParentBackdropItemId"] as? String
+        albumPrimaryItemId = json["AlbumPrimaryImageTag"] as? String != nil ? json["AlbumId"] as? String : nil
         primaryAspect = (json["PrimaryImageAspectRatio"] as? NSNumber)?.doubleValue
     }
 }

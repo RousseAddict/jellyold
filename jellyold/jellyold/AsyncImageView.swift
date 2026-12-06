@@ -41,6 +41,10 @@ class AsyncImageView: UIImageView {
     private static var waiting: [String: [WeakImageView]] = [:]
     private static var queued: [String] = []        // oldest first
     private static var running = Set<String>()
+    // URLs the server answered 404 for: not asked again while the app runs, where each
+    // redraw of a row used to ask once more. Only a 404: a timeout or a dropped connection
+    // is tried again the next time.
+    private static var missing = Set<String>()
 
     private var loadingURL: String?
     private var completion: (() -> Void)?
@@ -61,7 +65,7 @@ class AsyncImageView: UIImageView {
             return
         }
         image = nil
-        guard URL(string: url) != nil else { completion?(); return }
+        guard URL(string: url) != nil, !AsyncImageView.missing.contains(url) else { completion?(); return }
         loadingURL = url
         self.completion = completion
         AsyncImageView.enqueue(url, for: self)
@@ -112,16 +116,18 @@ class AsyncImageView: UIImageView {
                 continue
             }
             running.insert(url)
-            NSURLConnection.sendAsynchronousRequest(URLRequest(url: nsurl), queue: decodeQueue) { _, data, _ in
+            NSURLConnection.sendAsynchronousRequest(URLRequest(url: nsurl), queue: decodeQueue) { response, data, _ in
+                let notFound = (response as? HTTPURLResponse)?.statusCode == 404
                 // Decoded here so the main thread never decompresses it while drawing.
-                let decoded = data.flatMap { UIImage(data: $0) }.map { forceDecoded($0) }
-                OperationQueue.main.addOperation { finish(url, decoded) }
+                let decoded = notFound ? nil : data.flatMap { UIImage(data: $0) }.map { forceDecoded($0) }
+                OperationQueue.main.addOperation { finish(url, decoded, notFound: notFound) }
             }
         }
     }
 
-    private static func finish(_ url: String, _ image: UIImage?) {
+    private static func finish(_ url: String, _ image: UIImage?, notFound: Bool) {
         running.remove(url)
+        if notFound { missing.insert(url) }
         if let image = image {
             // Cost is the decoded footprint, not the compressed byte count: a photo
             // library's JPEGs are ~10x larger in memory than on the wire, and costing

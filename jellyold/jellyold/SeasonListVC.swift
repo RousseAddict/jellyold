@@ -85,7 +85,10 @@ class SeasonListVC: UIViewController, UICollectionViewDataSource, UICollectionVi
         emptyView.isHidden = true
         failedView.isHidden = true
         spinner.startAnimating()
-        let url = "\(serverURL)/Users/\(userId)/Items?ParentId=\(series.id)&Fields=Overview,IndexNumber"
+        // No Overview: a season card doesn't show one. Posters only, and SeriesPrimaryImage
+        // for the show's, which a season without its own gets.
+        let url = "\(serverURL)/Users/\(userId)/Items?ParentId=\(series.id)&Fields=IndexNumber,SeriesPrimaryImage"
+            + "&EnableImageTypes=Primary&ImageTypeLimit=1"
         HTTPClient.get(url: url, headers: ["Authorization": JellyfinServer.authHeader()],
                        parse: JellyfinAPI.parseItemsPage) { [weak self] page, error in
             guard let self = self else { return }
@@ -117,7 +120,7 @@ class SeasonListVC: UIViewController, UICollectionViewDataSource, UICollectionVi
         let cell = collectionView.dequeueReusableCell(withReuseIdentifier: "Card", for: indexPath) as! ShelfCardCell
         let season = seasons[indexPath.item]
         let card = ShelfCard(title: season.name, subtitle: season.year.map { String($0) },
-                             imageURL: MediaItem.imageURL(itemId: season.id, type: "Primary", maxWidth: grid.imagePixelWidth),
+                             imageURL: season.posterImageURL(maxWidth: grid.imagePixelWidth),
                              progress: nil)
         cell.configure(card, imageHeight: grid.imageHeight(in: collectionView.bounds.width))
         return cell

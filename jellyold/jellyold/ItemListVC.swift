@@ -233,11 +233,11 @@ class ItemListVC: UIViewController, UICollectionViewDataSource, UICollectionView
     private func pageURL(start: Int) -> String? {
         guard let serverURL = JellyfinServer.serverURL,
               let userId = JellyfinServer.userId else { return nil }
-        let page = "&StartIndex=\(start)&Limit=\(ItemListVC.pageSize)"
+        let page = "&StartIndex=\(start)&Limit=\(ItemListVC.pageSize)&\(JellyfinAPI.imageParams)"
 
         // Playlist content uses a different API endpoint, in the playlist's own order
         if library.collectionType == "playlistContent" {
-            return "\(serverURL)/Playlists/\(library.id)/Items?UserId=\(userId)&Fields=Overview,ProductionYear,IndexNumber,Artists,Album\(page)"
+            return "\(serverURL)/Playlists/\(library.id)/Items?UserId=\(userId)&Fields=Overview,ProductionYear,IndexNumber,Artists,Album,SeriesPrimaryImage\(page)"
         }
 
         var typeFilter = ""
@@ -286,7 +286,10 @@ class ItemListVC: UIViewController, UICollectionViewDataSource, UICollectionView
             sortParams = "&SortBy=ProductionYear,SortName&SortOrder=Descending,Ascending"
         }
 
-        return "\(serverURL)/Users/\(userId)/Items?ParentId=\(library.id)&Recursive=\(recursive)\(typeFilter)\(sortParams)&Fields=Overview,ProductionYear,IndexNumber,Artists,Album,PrimaryImageAspectRatio\(page)"
+        // Overview only where a row shows it (an album's tracks). A grid card never does, and
+        // the detail page a card opens fetches the full item anyway.
+        let overview = useListDisplay ? "Overview," : ""
+        return "\(serverURL)/Users/\(userId)/Items?ParentId=\(library.id)&Recursive=\(recursive)\(typeFilter)\(sortParams)&Fields=\(overview)ProductionYear,IndexNumber,Artists,Album,PrimaryImageAspectRatio,SeriesPrimaryImage\(page)"
     }
 
     private func requestPage(start: Int, gen: Int) {
@@ -417,8 +420,7 @@ class ItemListVC: UIViewController, UICollectionViewDataSource, UICollectionView
         }
         cell.titleLabel.text = item.name
         cell.overviewLabel.text = item.overview ?? item.year.map { String($0) } ?? ""
-        let imageURL = JellyfinServer.serverURL.map { "\($0)/Items/\(item.id)/Images/Primary?width=320" }
-        if let url = imageURL { cell.thumbView.load(url: url) }
+        cell.setThumbnail(item.rowImageURL(maxWidth: 320))
     }
 
     // "Loading more…" or the retry, only while more pages remain.

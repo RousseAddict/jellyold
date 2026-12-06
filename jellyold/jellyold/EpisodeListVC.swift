@@ -56,8 +56,17 @@ class EpisodeCell: UICollectionViewCell {
         numberLabel.text = ep
         titleLabel.text = episode.name
         overviewLabel.text = episode.overview
-        if let url = JellyfinServer.serverURL.map({ "\($0)/Items/\(episode.id)/Images/Primary?width=320" }) {
+        setThumbnail(episode.rowImageURL(maxWidth: 320))
+    }
+
+    // nil: the grey box stays empty. No picture is asked for that the server said it
+    // doesn't have.
+    func setThumbnail(_ url: String?) {
+        if let url = url {
             thumbView.load(url: url)
+        } else {
+            thumbView.cancel()
+            thumbView.image = nil
         }
     }
 
@@ -145,11 +154,11 @@ class EpisodeListVC: UIViewController, UICollectionViewDataSource, UICollectionV
         let url: String
         if let season = season {
             // Specific season: fetch direct children of the season
-            url = "\(serverURL)/Users/\(userId)/Items?ParentId=\(season.id)&Fields=Overview,IndexNumber,ParentIndexNumber"
+            url = "\(serverURL)/Users/\(userId)/Items?ParentId=\(season.id)&Fields=Overview,IndexNumber,ParentIndexNumber&\(JellyfinAPI.imageParams)"
         } else {
             // All episodes: use the dedicated Shows endpoint which returns all episodes
             // sorted by season and episode number
-            url = "\(serverURL)/Shows/\(series.id)/Episodes?UserId=\(userId)&Fields=Overview,IndexNumber,ParentIndexNumber&Limit=500"
+            url = "\(serverURL)/Shows/\(series.id)/Episodes?UserId=\(userId)&Fields=Overview,IndexNumber,ParentIndexNumber&Limit=500&\(JellyfinAPI.imageParams)"
         }
         // Read off the main thread: a whole show is up to 500 episodes, overviews included.
         HTTPClient.get(url: url, headers: ["Authorization": JellyfinServer.authHeader()],
