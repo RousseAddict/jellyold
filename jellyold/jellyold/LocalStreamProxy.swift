@@ -458,7 +458,9 @@ final class LocalStreamProxy: NSObject {
         curl_bridge_set_write_fn(h, proxyBodyCallback, connPtr)
         curl_bridge_set_progress_fn(h, proxyProgressCallback, connPtr)
 
-        let rc = curl_bridge_perform(h)
+        // curl only holds an unretained pointer to conn, so an optimized build
+        // must not be free to release it before the transfer ends.
+        let rc = withExtendedLifetime(conn) { curl_bridge_perform(h) }
         let httpCode = curl_bridge_response_code(h)
         let elapsed = ms(since: t0)
 

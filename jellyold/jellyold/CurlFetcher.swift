@@ -230,7 +230,9 @@ class CurlFetcher {
         if headerList != nil { curl_bridge_set_headers(h, headerList) }
         defer { if headerList != nil { curl_bridge_headers_free(headerList) } }
 
-        let rc = curl_bridge_perform(h)
+        // curl only holds an unretained pointer to buf, so an optimized build
+        // must not be free to release it before the transfer ends.
+        let rc = withExtendedLifetime(buf) { curl_bridge_perform(h) }
         guard rc == 0 else { return nil }
         let code = curl_bridge_response_code(h)
         guard code >= 200, code < 300 else { return nil }
@@ -260,7 +262,9 @@ class CurlFetcher {
 
         CurlFetcher.setPostBody(h, body)
 
-        let rc = curl_bridge_perform(h)
+        // curl only holds an unretained pointer to buf, so an optimized build
+        // must not be free to release it before the transfer ends.
+        let rc = withExtendedLifetime(buf) { curl_bridge_perform(h) }
         guard rc == 0 else { return nil }
         let code = curl_bridge_response_code(h)
         guard code >= 200, code < 300 else { return nil }
@@ -310,7 +314,9 @@ class CurlFetcher {
 
         if let body = body { setPostBody(h, body) }
 
-        let rc = curl_bridge_perform(h)
+        // curl only holds an unretained pointer to buf, so an optimized build
+        // must not be free to release it before the transfer ends.
+        let rc = withExtendedLifetime(buf) { curl_bridge_perform(h) }
         let finalURL = curl_bridge_effective_url(h).map { String(cString: $0) } ?? url
         return CurlReply(body: buf as Data,
                          status: rc == 0 ? curl_bridge_response_code(h) : 0,
@@ -352,7 +358,9 @@ class CurlFetcher {
         curl_bridge_set_write_fn(h, curlFileWriteCallback, boxPtr)
         if progress != nil { curl_bridge_set_progress_fn(h, curlProgressCallback, boxPtr) }
 
-        let rc = curl_bridge_perform(h)
+        // curl only holds an unretained pointer to box, so an optimized build
+        // must not be free to release it before the transfer ends.
+        let rc = withExtendedLifetime(box) { curl_bridge_perform(h) }
         fh.closeFile()
         guard rc == 0 else {
             try? FileManager.default.removeItem(atPath: outputPath)
