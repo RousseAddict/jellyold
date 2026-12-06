@@ -7,14 +7,16 @@ class EpisodeCell: UICollectionViewCell {
     let numberLabel = UILabel()
     let titleLabel = UILabel()
     let overviewLabel = UILabel()
+    // The thumbnail's corners, painted over rather than clipped: a row clipped to its
+    // rounded corners is drawn off screen on every frame of a scroll.
+    private let cornerMask = CornerMaskView(radius: 6)
 
     override init(frame: CGRect) { super.init(frame: frame); setup() }
     required init?(coder: NSCoder) { super.init(coder: coder); setup() }
 
     private func setup() {
         backgroundColor = UIColor(white: 1.0, alpha: 0.05)
-        layer.cornerRadius = 6
-        clipsToBounds = true
+        layer.cornerRadius = 6   // rounds the background; nothing is clipped
         thumbView.contentMode = .scaleAspectFill
         thumbView.clipsToBounds = true
         thumbView.backgroundColor = UIColor(white: 0.15, alpha: 1.0)
@@ -33,10 +35,12 @@ class EpisodeCell: UICollectionViewCell {
         overviewLabel.numberOfLines = 2
         overviewLabel.backgroundColor = .clear
         contentView.addSubview(overviewLabel)
+        contentView.addSubview(cornerMask)   // last: over everything else
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        cornerMask.frame = contentView.bounds
         let thumbW = floor(bounds.height * (16.0 / 9.0))
         let pad: CGFloat = 10
         thumbView.frame = CGRect(x: 0, y: 0, width: thumbW, height: bounds.height)
@@ -147,16 +151,16 @@ class EpisodeListVC: UIViewController, UICollectionViewDataSource, UICollectionV
             // sorted by season and episode number
             url = "\(serverURL)/Shows/\(series.id)/Episodes?UserId=\(userId)&Fields=Overview,IndexNumber,ParentIndexNumber&Limit=500"
         }
-        HTTPClient.get(url: url, headers: ["Authorization": JellyfinServer.authHeader()]) { [weak self] data, error in
+        // Read off the main thread: a whole show is up to 500 episodes, overviews included.
+        HTTPClient.get(url: url, headers: ["Authorization": JellyfinServer.authHeader()],
+                       parse: JellyfinAPI.parseItemsPage) { [weak self] page, error in
             guard let self = self else { return }
             self.spinner.stopAnimating()
             if let error = error { self.showFailed(error.localizedDescription); return }
-            guard let data = data,
-                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let its = json["Items"] as? [[String: Any]] else {
+            guard let page = page else {
                 self.showFailed("The server's reply couldn't be read."); return
             }
-            self.episodes = its.compactMap { MediaItem(json: $0) }
+            self.episodes = page.items
             self.emptyView.isHidden = !self.episodes.isEmpty
             self.collectionView.reloadData()
         }

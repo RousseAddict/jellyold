@@ -232,7 +232,7 @@ final class HomeVC: UITableViewController {
             return
         }
         shelves[i].items = items
-        reloadTable()
+        reloadTable(changed: id)
     }
 
     private func finishRequest() {
@@ -240,13 +240,28 @@ final class HomeVC: UITableViewController {
         if pending == 0 { refreshControl?.endRefreshing() }
     }
 
-    private func reloadTable() {
+    // `changed`: the one shelf whose items are new. When the rows are otherwise the same
+    // and its row keeps its height, only its cell is redone, and only if it's on screen,
+    // rather than every row on screen. Anything else (a row appearing or going away) is
+    // a full reload: no row inserts, which UITableView rejects with an exception when it
+    // hasn't caught up with an earlier reloadData (Home off screen under another page).
+    private func reloadTable(changed id: String? = nil) {
+        let old = rows
         var next: [Row] = []
         for i in 0..<shelves.count {
             let cards = makeCards(shelves[i])
             if !cards.isEmpty { next.append(Row(shelf: i, cards: cards)) }
         }
         rows = next
+        if let id = id,
+           old.map({ $0.shelf }) == next.map({ $0.shelf }),
+           let r = next.firstIndex(where: { shelves[$0.shelf].id == id }),
+           rowHeight(old[r]) == rowHeight(next[r]) {
+            if let cell = tableView.cellForRow(at: IndexPath(row: r, section: 0)) as? ShelfCell {
+                configure(cell, row: r)
+            }
+            return
+        }
         tableView.reloadData()
     }
 
@@ -307,7 +322,10 @@ final class HomeVC: UITableViewController {
     }
 
     override func tableView(_ tableView: UITableView, heightForRowAt indexPath: IndexPath) -> CGFloat {
-        let row = rows[indexPath.row]
+        return rowHeight(rows[indexPath.row])
+    }
+
+    private func rowHeight(_ row: Row) -> CGFloat {
         return ShelfCell.height(style: shelves[row.shelf].style,
                                 hasSubtitles: row.cards.contains { $0.subtitle != nil })
     }
@@ -315,7 +333,12 @@ final class HomeVC: UITableViewController {
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let cell = tableView.dequeueReusableCell(withIdentifier: "Shelf") as? ShelfCell
             ?? ShelfCell(style: .default, reuseIdentifier: "Shelf")
-        let row = rows[indexPath.row]
+        configure(cell, row: indexPath.row)
+        return cell
+    }
+
+    private func configure(_ cell: ShelfCell, row r: Int) {
+        let row = rows[r]
         let shelf = shelves[row.shelf]
         let id = shelf.id
         // Looked up by id when tapped, not by index: the rows may have been rebuilt since.
@@ -324,7 +347,6 @@ final class HomeVC: UITableViewController {
         cell.onScroll = { [weak self] offset in self?.offsets[id] = offset }
         cell.configure(id: id, title: shelf.title, style: shelf.style, cards: row.cards,
                        showsSeeAll: HomeVC.hasSeeAll(shelf), offset: offsets[id] ?? .zero)
-        return cell
     }
 
     // MARK: - Navigation

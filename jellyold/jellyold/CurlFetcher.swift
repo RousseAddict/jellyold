@@ -98,14 +98,6 @@ class CurlFetcher {
         fetch(on: curlQueue, url: url, headers: headers, timeout: timeout, completion: completion)
     }
 
-    // fetchData on searchQueue, with a shorter timeout: a search nobody waits 30 s for.
-    static func fetchSearchData(url: String,
-                                headers: [String: String],
-                                timeout: Int = 15,
-                                completion: @escaping (Data?) -> Void) {
-        fetch(on: searchQueue, url: url, headers: headers, timeout: timeout, completion: completion)
-    }
-
     private static func fetch(on queue: DispatchQueue, url: String, headers: [String: String],
                               timeout: Int, completion: @escaping (Data?) -> Void) {
         let fetcher = CurlFetcher()
@@ -115,6 +107,52 @@ class CurlFetcher {
             DispatchQueue.main.async {
                 release(fetcher)
                 completion(data)
+            }
+        }
+    }
+
+    // Replies are read here (JSON, then the app's models), not on the main thread: an A5
+    // takes long enough over a page of a library that the grid stopped while it scrolled.
+    // A queue of its own, so reading one reply doesn't hold up the next request; serial, so
+    // replies still reach the main thread in the order they were asked for (Home's rows
+    // fill in top-down).
+    private static let parseQueue = DispatchQueue(label: "com.jellyold.parse")
+
+    // GET url and run `parse` on its body off the main thread. Completion on the main
+    // thread with what `parse` made of the body (nil when it couldn't read it) and whether
+    // a reply came at all (false: transport error or non-2xx).
+    static func fetchParsed<T>(url: String,
+                               headers: [String: String] = [:],
+                               timeout: Int = 30,
+                               parse: @escaping (Data) -> T?,
+                               completion: @escaping (_ value: T?, _ replied: Bool) -> Void) {
+        fetchParsed(on: curlQueue, url: url, headers: headers, timeout: timeout,
+                    parse: parse, completion: completion)
+    }
+
+    // fetchParsed on searchQueue, with a shorter timeout: a search nobody waits 30 s for.
+    static func fetchSearchParsed<T>(url: String,
+                                     headers: [String: String],
+                                     timeout: Int = 15,
+                                     parse: @escaping (Data) -> T?,
+                                     completion: @escaping (_ value: T?, _ replied: Bool) -> Void) {
+        fetchParsed(on: searchQueue, url: url, headers: headers, timeout: timeout,
+                    parse: parse, completion: completion)
+    }
+
+    private static func fetchParsed<T>(on queue: DispatchQueue, url: String, headers: [String: String],
+                                       timeout: Int, parse: @escaping (Data) -> T?,
+                                       completion: @escaping (T?, Bool) -> Void) {
+        let fetcher = CurlFetcher()
+        retain(fetcher)
+        queue.async {
+            let data = fetcher.syncFetchData(url: url, headers: headers, timeout: timeout)
+            parseQueue.async {
+                let value = data.flatMap(parse)
+                DispatchQueue.main.async {
+                    release(fetcher)
+                    completion(value, data != nil)
+                }
             }
         }
     }

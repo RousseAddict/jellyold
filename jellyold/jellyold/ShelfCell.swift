@@ -20,7 +20,8 @@ enum ShelfStyle {
     }
 }
 
-struct ShelfCard {
+// Equatable so a row handed the cards it already shows can skip redoing them.
+struct ShelfCard: Equatable {
     let title: String
     let subtitle: String?
     let imageURL: String?
@@ -148,9 +149,13 @@ final class ShelfCell: UITableViewCell, UICollectionViewDataSource, UICollection
         // Rebuilding the page reconfigures the cell already showing this row: leave its
         // scroll position alone then, or a row being swiped would jump back.
         if id != shelfId { pendingOffset = offset }
+        let sameCards = id == shelfId && style == cardStyle && cards == self.cards
         shelfId = id
         titleLabel.text = title
         seeAllButton.isHidden = !showsSeeAll
+        // The same cards again (Home refreshing its progress rows after a playback, most
+        // often with nothing new): nothing to redo.
+        if sameCards { setNeedsLayout(); return }
         cardStyle = style
         self.cards = cards
         hasSubtitles = cards.contains { $0.subtitle != nil }
@@ -241,14 +246,16 @@ final class ShelfCardCell: UICollectionViewCell {
     private let progressFill = UIView()
     private let titleLabel = UILabel()
     private let subtitleLabel = UILabel()
+    // The picture's corners, painted over rather than clipped: a card clipped to rounded
+    // corners is drawn off screen on every frame of a scroll.
+    private let cornerMask = CornerMaskView(radius: 4)
     private var imageHeight: CGFloat = 0
     private var progress: Double?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         imageBox.backgroundColor = UIColor(white: 0.15, alpha: 1)
-        imageBox.layer.cornerRadius = 4
-        imageBox.clipsToBounds = true
+        imageBox.layer.cornerRadius = 4   // rounds the grey box itself; nothing is clipped
         contentView.addSubview(imageBox)
 
         placeholder.backgroundColor = .clear
@@ -267,6 +274,7 @@ final class ShelfCardCell: UICollectionViewCell {
         progressFill.backgroundColor = EmptyStateView.accent
         progressTrack.addSubview(progressFill)
         imageBox.addSubview(progressTrack)
+        imageBox.addSubview(cornerMask)   // last: over the picture and the progress bar
 
         titleLabel.backgroundColor = .clear
         titleLabel.textColor = .white
@@ -288,7 +296,12 @@ final class ShelfCardCell: UICollectionViewCell {
         placeholder.text = card.title
         progress = card.progress
         progressTrack.isHidden = (card.progress ?? 0) <= 0
-        if let url = card.imageURL { imageView.load(url: url) } else { imageView.image = nil }
+        if let url = card.imageURL {
+            imageView.load(url: url)
+        } else {
+            imageView.cancel()   // or a picture still on its way would land on this card
+            imageView.image = nil
+        }
         setNeedsLayout()
     }
 
@@ -297,6 +310,7 @@ final class ShelfCardCell: UICollectionViewCell {
         let w = contentView.bounds.width
         imageBox.frame = CGRect(x: 0, y: 0, width: w, height: imageHeight)
         imageView.frame = imageBox.bounds
+        cornerMask.frame = imageBox.bounds
         placeholder.frame = imageBox.bounds.insetBy(dx: 6, dy: 6)
         let barH: CGFloat = 3
         progressTrack.frame = CGRect(x: 0, y: imageHeight - barH, width: w, height: barH)

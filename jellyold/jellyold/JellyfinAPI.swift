@@ -74,9 +74,7 @@ class JellyfinAPI {
     static func getLibraries(completion: @escaping ([Library]?, String?) -> Void) {
         guard let serverURL = JellyfinServer.serverURL,
               let userId = JellyfinServer.userId else { completion(nil, notSignedIn); return }
-        fetchList(url: "\(serverURL)/Users/\(userId)/Views") { rows, error in
-            completion(rows?.compactMap { Library(json: $0) }, error)
-        }
+        fetchList(url: "\(serverURL)/Users/\(userId)/Views", row: { Library(json: $0) }, completion: completion)
     }
 
     // Videos with a resume point, most recently watched first.
@@ -110,27 +108,34 @@ class JellyfinAPI {
     }
 
     private static func fetchItems(url: String, completion: @escaping ([MediaItem]?, String?) -> Void) {
-        fetchList(url: url) { rows, error in
-            completion(rows?.compactMap { MediaItem(json: $0) }, error)
-        }
+        fetchList(url: url, row: { MediaItem(json: $0) }, completion: completion)
     }
 
     // Most list endpoints wrap their rows as {"Items": [...]}, but Items/Latest returns
-    // a bare array — accept either shape.
-    private static func fetchList(url: String, completion: @escaping ([[String: Any]]?, String?) -> Void) {
-        HTTPClient.get(url: url, headers: ["Authorization": JellyfinServer.authHeader()]) { data, error in
+    // a bare array — accept either shape. `row` builds each one, off the main thread.
+    private static func fetchList<T>(url: String, row: @escaping ([String: Any]) -> T?,
+                                     completion: @escaping ([T]?, String?) -> Void) {
+        HTTPClient.get(url: url, headers: ["Authorization": JellyfinServer.authHeader()], parse: { data -> [T]? in
+            guard let obj = try? JSONSerialization.jsonObject(with: data) else { return nil }
+            if let rows = obj as? [[String: Any]] { return rows.compactMap(row) }
+            if let rows = (obj as? [String: Any])?["Items"] as? [[String: Any]] { return rows.compactMap(row) }
+            return nil
+        }) { list, error in
             if let error = error { completion(nil, error.localizedDescription); return }
-            guard let data = data, let obj = try? JSONSerialization.jsonObject(with: data) else {
-                completion(nil, unreadable); return
-            }
-            if let rows = obj as? [[String: Any]] {
-                completion(rows, nil)
-            } else if let rows = (obj as? [String: Any])?["Items"] as? [[String: Any]] {
-                completion(rows, nil)
-            } else {
-                completion(nil, unreadable)
-            }
+            guard let list = list else { completion(nil, unreadable); return }
+            completion(list, nil)
         }
+    }
+
+    // An {"Items": [...], "TotalRecordCount": n} reply, read off the main thread (pass it
+    // as HTTPClient.get's `parse`); nil when it isn't one.
+    static func parseItemsPage(_ data: Data) -> ItemsPage? {
+        guard let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let rows = json["Items"] as? [[String: Any]] else { return nil }
+        // NSNumber path: a bare numeric `as? Int` silently fails on the 5.1.5 runtime.
+        return ItemsPage(items: rows.compactMap { MediaItem(json: $0) },
+                         rowCount: rows.count,
+                         total: (json["TotalRecordCount"] as? NSNumber)?.intValue)
     }
 
     // MARK: - Search
@@ -149,18 +154,15 @@ class JellyfinAPI {
         let url = "\(serverURL)/Users/\(userId)/Items?SearchTerm=\(queryEscaped(term))"
             + "&IncludeItemTypes=\(types)&Recursive=true&IsMissing=false"
             + "&StartIndex=\(startIndex)&Limit=\(limit)&EnableTotalRecordCount=true&\(cardParams)"
-        CurlFetcher.fetchSearchData(url: url, headers: ["Authorization": JellyfinServer.authHeader()]) { data in
-            guard let data = data else {
+        CurlFetcher.fetchSearchParsed(url: url, headers: ["Authorization": JellyfinServer.authHeader()],
+                                      parse: parseItemsPage) { page, replied in
+            guard replied else {
                 completion(nil, 0, "The server didn't answer. Check the connection and try again.")
                 return
             }
-            guard let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-                  let rows = json["Items"] as? [[String: Any]] else {
-                completion(nil, 0, unreadable); return
-            }
-            let items = rows.compactMap { MediaItem(json: $0) }
-            // NSNumber path: a bare numeric `as? Int` silently fails on the 5.1.5 runtime.
-            let total = (json["TotalRecordCount"] as? NSNumber)?.intValue ?? items.count
+            guard let page = page else { completion(nil, 0, unreadable); return }
+            let items = page.items
+            let total = page.total ?? items.count
             completion(items, max(total, startIndex + items.count), nil)
         }
     }
@@ -196,16 +198,17 @@ class JellyfinAPI {
         guard let serverURL = JellyfinServer.serverURL,
               let userId = JellyfinServer.userId else { completion([], MediaFileInfo()); return }
         let url = "\(serverURL)/Users/\(userId)/Items/\(itemId)"
-        HTTPClient.get(url: url, headers: ["Authorization": JellyfinServer.authHeader()]) { data, _ in
-            guard let data = data,
-                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-                completion([], MediaFileInfo()); return
-            }
+        HTTPClient.get(url: url, headers: ["Authorization": JellyfinServer.authHeader()],
+                       parse: { data -> ([MediaStream], MediaFileInfo)? in
+            guard let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
             let sources = json["MediaSources"] as? [[String: Any]]
             let first = sources?.first
             let streamsJSON = first?["MediaStreams"] as? [[String: Any]] ?? []
             let streams = streamsJSON.compactMap { MediaStream(json: $0) }
-            completion(streams, MediaFileInfo(json: json, source: first, streams: streamsJSON))
+            return (streams, MediaFileInfo(json: json, source: first, streams: streamsJSON))
+        }) { info, _ in
+            guard let info = info else { completion([], MediaFileInfo()); return }
+            completion(info.0, info.1)
         }
     }
 
@@ -240,6 +243,17 @@ class JellyfinAPI {
         formatter.dateFormat = "yyyy-MM-dd'T'HH:mm:ss"
         return formatter.date(from: datePart)
     }
+}
+
+// MARK: - ItemsPage
+//
+// One page of an items list. `rowCount` is how many rows the server sent, which is what
+// paging counts, even when one of them couldn't be read as an item.
+
+struct ItemsPage {
+    let items: [MediaItem]
+    let rowCount: Int
+    let total: Int?     // TotalRecordCount, when the server sent it
 }
 
 // MARK: - MediaFileInfo

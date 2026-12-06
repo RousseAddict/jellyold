@@ -86,16 +86,15 @@ class SeasonListVC: UIViewController, UICollectionViewDataSource, UICollectionVi
         failedView.isHidden = true
         spinner.startAnimating()
         let url = "\(serverURL)/Users/\(userId)/Items?ParentId=\(series.id)&Fields=Overview,IndexNumber"
-        HTTPClient.get(url: url, headers: ["Authorization": JellyfinServer.authHeader()]) { [weak self] data, error in
+        HTTPClient.get(url: url, headers: ["Authorization": JellyfinServer.authHeader()],
+                       parse: JellyfinAPI.parseItemsPage) { [weak self] page, error in
             guard let self = self else { return }
             self.spinner.stopAnimating()
             if let error = error { self.showFailed(error.localizedDescription); return }
-            guard let data = data,
-                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let items = json["Items"] as? [[String: Any]] else {
+            guard let page = page else {
                 self.showFailed("The server's reply couldn't be read."); return
             }
-            self.seasons = items.compactMap { MediaItem(json: $0) }
+            self.seasons = page.items
             self.hasYears = self.seasons.contains { $0.year != nil }
             if self.seasons.count == 1 {
                 self.pendingSingleSeason = self.seasons[0]

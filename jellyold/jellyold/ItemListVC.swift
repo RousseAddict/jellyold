@@ -291,24 +291,18 @@ class ItemListVC: UIViewController, UICollectionViewDataSource, UICollectionView
 
     private func requestPage(start: Int, gen: Int) {
         guard let url = pageURL(start: start) else { return }
-        HTTPClient.get(url: url, headers: ["Authorization": JellyfinServer.authHeader()]) { [weak self] data, error in
+        // Read off the main thread: a page often arrives while the grid is being scrolled.
+        HTTPClient.get(url: url, headers: ["Authorization": JellyfinServer.authHeader()],
+                       parse: JellyfinAPI.parseItemsPage) { [weak self] page, error in
             guard let self = self, gen == self.loadGen else { return }
-            self.handlePage(data: data, error: error, start: start)
+            self.handlePage(page, error: error, start: start)
         }
     }
 
-    private func handlePage(data: Data?, error: Error?, start: Int) {
+    private func handlePage(_ result: ItemsPage?, error: Error?, start: Int) {
         let first = start == 0
         if first { spinner.stopAnimating() } else { loadingMore = false }
-        var rows: [[String: Any]]?
-        var reportedTotal: Int?
-        if error == nil, let data = data,
-           let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
-            rows = json["Items"] as? [[String: Any]]
-            // NSNumber path: a bare numeric `as? Int` silently fails on the 5.1.5 runtime.
-            reportedTotal = (json["TotalRecordCount"] as? NSNumber)?.intValue
-        }
-        guard let page = rows else {
+        guard error == nil, let page = result else {
             let message = error?.localizedDescription ?? "The server's reply couldn't be read."
             if first {
                 showFailed(message)
@@ -323,13 +317,13 @@ class ItemListVC: UIViewController, UICollectionViewDataSource, UICollectionView
             items = []
             seen = []
         }
-        nextIndex = start + page.count
+        nextIndex = start + page.rowCount
         // Without a count, a full page means there may be more: the next one says.
-        total = reportedTotal ?? (page.count < ItemListVC.pageSize ? nextIndex : nextIndex + 1)
-        if page.isEmpty { exhausted = true }
+        total = page.total ?? (page.rowCount < ItemListVC.pageSize ? nextIndex : nextIndex + 1)
+        if page.rowCount == 0 { exhausted = true }
         // A later page can repeat an item when the library changed in between.
-        for row in page {
-            guard let item = MediaItem(json: row), !seen.contains(item.id) else { continue }
+        for item in page.items {
+            guard !seen.contains(item.id) else { continue }
             seen.insert(item.id)
             items.append(item)
         }
