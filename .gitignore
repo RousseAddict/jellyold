@@ -9,3 +9,5 @@
 *.sw?
 .env
 
+# Local build artifacts
+.build-local/
