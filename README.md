@@ -148,14 +148,9 @@ Two problems had to be solved to make a modern Jellyfin server work on a 2012 OS
 
 ## Building
 
-Building requires macOS with **Xcode 13.2.1** and both the **Swift 5.6.3** and
-**Swift 5.1.5** toolchains installed side by side.
+Building requires macOS with **Xcode 13.2.1** and the patched Swift **5.6.3** compiler and **5.1.5** runtime toolchains installed side by side. For the verified Apple Silicon host and Monterey VM setup, see [Monterey build setup](docs/monterey-build-setup.md) and the [build workflow](docs/build-workflow.md).
 
-```bash
-./build.sh        # both targets
-./build.sh ios6   # jellyold_ios6.ipa only
-./build.sh ios8   # jellyold_ios8.ipa only
-```
+The automated workflow currently produces an iOS 8/9 ARMv7 IPA. The project also has an iOS 6/7 code path; see [compatibility testing](docs/compatibility-testing.md) for what has actually been tested on this setup and the [upstream build discussion](https://github.com/RousseAddict/jellyold/issues/7) for additional context.
 
 Both targets come from the same source tree, separated by a compile-time flag:
 
@@ -164,18 +159,28 @@ Both targets come from the same source tree, separated by a compile-time flag:
 | iOS 6/7 | `-D IOS6_TARGET` | 7.0, version-min patched down to 6.0 |
 | iOS 8/9 | `-D IOS8_TARGET` | 8.0 |
 
-The pipeline compiles with **5.6.3** — the 5.1.5 compiler cannot parse modern SDK headers
-— then swaps the bundled Swift runtime dylibs for the **5.1.5** ones, which are the newest
-that still run on iOS 6. Swift's ABI stability is what makes that combination work. The
-`libswiftMetal` dylib is dropped (Metal does not exist before iOS 8, and A5/A6 chips never
-supported it), `LC_VERSION_MIN_IPHONEOS` and `MinimumOSVersion` are patched down, and
-everything is ad-hoc signed before being zipped into an IPA.
+Use separate DerivedData directories for the two targets to avoid reusing objects compiled with the other flag. The pipeline compiles with the patched 5.6.3 toolchain, replaces the bundled Swift runtime with the patched 5.1.5 runtime, patches deployment metadata and signs the result ad hoc. A successful build alone does not establish that the IPA works on a device.
 
-Because the two targets share one DerivedData directory, always run a **clean** build when
-switching flags — Swift's incremental compiler will otherwise silently reuse objects built
-with the previous flag.
+### Apple Silicon host with a Monterey VM
 
-See [`CLAUDE.md`](CLAUDE.md) for the full step-by-step pipeline.
+This workflow is designed and tested for an Apple Silicon Mac using a dedicated macOS Monterey VM over SSH. It describes the VM setup rather than the maintainer's separate legacy Mac build machine. Set up the VM, Xcode 13.2.1, Rosetta and both patched toolchains first using the [Monterey build setup](docs/monterey-build-setup.md).
+
+On the host, create a local configuration and edit it to set your SSH aliases:
+
+```bash
+cp .env.example .env
+```
+
+Set `JELLYOLD_SSH_HOST` to the VM's SSH alias and `JELLYOLD_DEVICE_SSH_HOST` to the iOS device's SSH alias. Choose `JELLYOLD_BUILD_MODE=dev` to install alongside the original app using a separate bundle identifier, or `prod` to use the original identifier, which can conflict with an existing installation. Both modes use ad-hoc signing for a jailbroken device.
+
+From the repository root on the host:
+
+```bash
+./scripts/build-remote.sh
+./scripts/copy-to-device.sh  # optional: copy the resulting IPA to the device
+```
+
+`build-remote.sh` copies the current source to the VM, runs `build-ios8.sh` there to build and package the iOS 8/9 ARMv7 app, and retrieves the IPA into `.build-local/` on the host. The full build log remains on the VM. `copy-to-device.sh` copies the selected IPA to `/var/mobile/Documents` over SSH; open it in Filza to install it manually. Run only one build at a time because builds share a cache on the VM. See the [build workflow](docs/build-workflow.md) for output paths, overrides and device-test results.
 
 ---
 
